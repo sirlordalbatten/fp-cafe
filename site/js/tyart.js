@@ -28,14 +28,20 @@ function person(kind, seed) {
   const r = (n) => Math.abs((seed * 2654435761 + n * 40503) | 0) % 1000;
   const skin = SKIN[r(1) % SKIN.length]; const hc = HAIR[r(2) % HAIR.length];
   const kids = [];
+  const glasses = () => el("g", { fill: "none", stroke: "#0B1124", "stroke-width": 1.1 }, [el("circle", { cx: 13.6, cy: 12.8, r: 1.7 }), el("circle", { cx: 18.4, cy: 12.8, r: 1.7 }), el("path", { d: "M15.3 12.8h1.4" })]);
+  const eyes = () => el("g", { fill: "#0B1124" }, [el("circle", { cx: 14, cy: 12.8, r: .75 }), el("circle", { cx: 18, cy: 12.8, r: .75 })]);
+  const beard = (full) => el("path", { d: full ? "M10.8 13.6C11 18.8 13.4 19.6 16 19.6S21 18.8 21.2 13.6C20.2 16 18.6 16.6 16 16.6S11.8 16 10.8 13.6Z" : "M11.6 15.2C12.4 18.4 14 19 16 19S19.6 18.4 20.4 15.2C19.2 16.6 17.8 17 16 17S12.8 16.6 11.6 15.2Z", fill: hc, opacity: full ? "1" : ".55" });
   if (kind === "hunter") {
-    const coat = SHIRT_HUNT[r(3) % SHIRT_HUNT.length];
-    kids.push(el("path", { d: "M8.6 16C8 5.6 24 5.6 23.4 16L24 22H8Z", fill: coat }));                      // hood
+    // Four looks, so the hunt team isn't one person cloned: hood, beanie and beard, cap and stubble, short hair with glasses and beard.
+    const coat = SHIRT_HUNT[r(3) % SHIRT_HUNT.length]; const look = r(5) % 4;
+    if (look === 0) kids.push(el("path", { d: "M8.6 16C8 5.6 24 5.6 23.4 16L24 22H8Z", fill: coat }));
     kids.push(el("path", { d: "M5.5 32C5.5 24.5 10 21.2 16 21.2S26.5 24.5 26.5 32Z", fill: coat }));
     kids.push(el("rect", { x: 14, y: 17, width: 4, height: 5, fill: skin }));
     kids.push(el("ellipse", { cx: 16, cy: 12.6, rx: 5.4, ry: 6, fill: skin }));
-    kids.push(...hair(3, hc));
-    kids.push(el("g", { fill: "none", stroke: "#0B1124", "stroke-width": 1.1 }, [el("circle", { cx: 13.6, cy: 12.8, r: 1.7 }), el("circle", { cx: 18.4, cy: 12.8, r: 1.7 }), el("path", { d: "M15.3 12.8h1.4" })]));
+    if (look === 0) { kids.push(...hair(3, hc), glasses()); }
+    if (look === 1) { kids.push(beard(true), eyes(), el("path", { d: "M10 11.6C10 5.2 22 5.2 22 11.6Z", fill: "#2E3A63" }), el("rect", { x: 9.6, y: 10.2, width: 12.8, height: 2.4, rx: 1, fill: "#46578C" })); }
+    if (look === 2) { kids.push(beard(false), eyes(), el("path", { d: "M10.2 11C10.4 5.8 21.6 5.8 21.8 11Z", fill: "#3D3550" }), el("path", { d: "M8 10.4H11.6V12H8.6A.8.8 0 0 1 8 10.4Z", fill: "#3D3550" })); }
+    if (look === 3) { kids.push(...hair(0, hc), beard(true), glasses()); }
     kids.push(el("path", { d: "M14.6 16.4h2.8", stroke: "#0B1124", "stroke-width": .9, "stroke-linecap": "round", opacity: ".5" }));
   } else {
     const shirt = SHIRT_L1[r(3) % SHIRT_L1.length];
@@ -43,8 +49,9 @@ function person(kind, seed) {
     kids.push(el("path", { d: "M13.2 21.6L16 25L18.8 21.6", fill: "none", stroke: "#0B1124", "stroke-width": .9, opacity: ".35" }));
     kids.push(el("rect", { x: 14, y: 17, width: 4, height: 5, fill: skin }));
     kids.push(el("ellipse", { cx: 16, cy: 12.4, rx: 5.6, ry: 6.2, fill: skin }));
-    kids.push(...hair(r(4) % 5 === 3 ? 0 : r(4) % 5, hc));
-    kids.push(el("g", { fill: "#0B1124" }, [el("circle", { cx: 14, cy: 12.8, r: .75 }), el("circle", { cx: 18, cy: 12.8, r: .75 })]));
+    const style = r(4) % 5 === 3 ? 0 : r(4) % 5;
+    if ((style === 0 || style === 4) && r(6) % 2) kids.push(beard(r(7) % 2 === 0));
+    kids.push(...hair(style, hc), eyes());
     kids.push(el("path", { d: "M9.4 12.4A6.6 6.6 0 0 1 22.6 12.4", fill: "none", stroke: "#1B2236", "stroke-width": 1.5 }));   // headset
     kids.push(el("rect", { x: 8.3, y: 11, width: 2.6, height: 4, rx: 1.2, fill: "#1B2236" }), el("rect", { x: 21.1, y: 11, width: 2.6, height: 4, rx: 1.2, fill: "#1B2236" }));
     kids.push(el("path", { d: "M9.8 15C10.4 17.6 12 18.4 14 18.2", fill: "none", stroke: "#1B2236", "stroke-width": 1, "stroke-linecap": "round" }));
