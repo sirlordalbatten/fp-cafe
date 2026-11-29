@@ -45,4 +45,13 @@ jobs:
           # Safety net: this job may only ever change files in site/data/
           if git diff --cached --name-only | grep -v '^site/data/'; then echo "Refusing: non-data change"; exit 1; fi
           git commit -q -m "data: refresh $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push -q
+          # A code push can land on main while this job runs (it takes several minutes). Put the data
+          # commit on top of the new main and try again instead of failing.
+          for i in 1 2 3; do
+            if git push -q; then exit 0; fi
+            echo "main moved, rebasing the data commit (try $i)"
+            sleep $((i * 5))
+            git pull -q --rebase origin main || exit 1
+            if git diff --name-only HEAD~1 HEAD | grep -v '^site/data/'; then echo "Refusing: non-data change"; exit 1; fi
+          done
+          exit 1
