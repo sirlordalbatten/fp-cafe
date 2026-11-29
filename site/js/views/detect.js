@@ -2,7 +2,7 @@
 import { $, h, html, put, ext, ago, copyText, daysSince } from "../core.js";
 import { load, statusLine } from "../data.js";
 import { live } from "../live.js";
-import { liveStamp } from "../livepanel.js";
+import { freshStamp } from "../livepanel.js";
 import { profile, bump, xp } from "../state.js";
 import { DETECTIONS } from "../content/legacy.js";
 
@@ -37,7 +37,7 @@ export function onLive() { merged(); }
 function merged() {
   const box = $("#detLive"); if (!box) return;
   const rows = live("detect") || [];
-  $("#detLiveUpd").textContent = liveStamp();
+  $("#detLiveUpd").textContent = freshStamp(rows[0]?.d || "");
   put(box, rows.length ? rows.slice(0, 8).map((c) => h("li.evi", h("span.evk", c.s), h("span.evx", ext(c.u, c.t)), h("time", { title: new Date(c.d).toLocaleString() }, ago(c.d))))
     : [h("li.muted.small", "Waiting for the live feed. New and changed rules from SigmaHQ, Elastic and Splunk appear here as they merge.")]);
 }

@@ -67,11 +67,11 @@ async function liveData() {
   const c = await load("cves");
   if (liveAt()) {
     const s = Math.round((Date.now() - liveAt()) / 1000);
-    chip.textContent = s < 60 ? "live · just now" : `live · ${Math.round(s / 60)} min ago`; chip.classList.add("ok", "pulse");
-    chip.title = "Live feeds are checked every few minutes while this tab is open.";
+    chip.textContent = s < 60 ? "checked just now" : `checked ${Math.round(s / 60)} min ago`; chip.classList.add("ok"); chip.classList.toggle("pulse", s < 180);
+    chip.title = "This page asks the live feeds every one to five minutes while the tab is open. Each list shows how old its newest item is.";
   }
   if (c && c.generated) {
-    if (!liveAt()) { chip.textContent = `live · ${ago(c.generated)}`; chip.classList.add("ok"); }
+    if (!liveAt()) { chip.textContent = `updated ${ago(c.generated)}`; chip.classList.add("ok"); }
     chip.title = (statusLine(c) || "All sources refreshed normally.") + ` Last refresh ${new Date(c.generated).toLocaleString()}.`;
     const n = c.stats.kevAdded7;
     const wx = n >= 10 ? "Patch storm" : n >= 5 ? "Scattered exploits" : n >= 1 ? "Cloudy, chance of PoC" : "Suspiciously calm";

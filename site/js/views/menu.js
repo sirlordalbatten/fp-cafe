@@ -1,18 +1,23 @@
 // CVE menu: every exploited and critical CVE from the last few months. New ones arrive from the live feed within minutes.
 import { $, h, html, put, ago, store, on } from "../core.js";
-import { load, cveList, classics, newSince, statusLine } from "../data.js";
-import { liveStamp } from "../livepanel.js";
+import { load, cveList, classics, newSince, statusLine, byProduct, oneEach, when } from "../data.js";
+import { liveStamp, freshStamp } from "../livepanel.js";
+import { brief, urgencyPill } from "../cvebrief.js";
 import { card, detail, isEdge, watchlist } from "../cvecard.js";
 import { profile } from "../state.js";
 
 const FILTERS = [["all", "All"], ["week", "This week"], ["kev", "Exploited"], ["ran", "Ransomware"], ["crit", "Critical"], ["edge", "Edge devices"], ["mine", "My stack"], ["watch", "Watchlist"]];
 const SORTS = [["heat", "Hottest"], ["new", "Newest"], ["epss", "Most likely exploited"], ["cvss", "Highest CVSS"]];
 let list = [], filter = "all", sort = "heat", query = "", shown = 24, fresh = new Set(), mark = () => {};
+let jiSort = "new", jiShown = 6, jiData = null;
 
 export async function mount(sec) {
-  html(sec, `<div class="vh"><h1>The CVE menu</h1><p>Every known-exploited and critical CVE from the last few months. New entries land here within minutes of NVD and CISA publishing them. Each dish comes with a roast and the grown-up advice.</p></div>
+  html(sec, `<div class="vh"><h1>The CVE menu</h1><p>Every known-exploited and critical CVE from the last few months, plus each new CVE within minutes of the CVE Program publishing it. Tap any CVE for the gist: what's weak, who can hit it, what fixes it and how soon.</p></div>
   <p class="muted small" id="menuStatus"></p>
-  <section class="panel justin" aria-labelledby="jiH"><div class="ph"><h3 id="jiH">Just in</h3><span class="muted small" id="jiUpd"></span></div><ol class="jilist" id="jiList"></ol></section>
+  <section class="panel justin" aria-labelledby="jiH"><div class="ph"><h3 id="jiH">Just in, explained</h3><span class="muted small" id="jiUpd"></span></div>
+    <div class="ji-bar"><div class="seg" id="jiSeg" role="group" aria-label="Order"><button data-s="new" class="on" aria-pressed="true">Newest</button><button data-s="urgent" aria-pressed="false">Most urgent</button></div>
+    <span class="muted small">Repeats from one product are folded together.</span></div>
+    <ol class="jilist" id="jiList"></ol><div class="row center"><button class="btn ghost sm" id="jiMore" hidden>Show more</button></div></section>
   <section class="panel patchfirst" aria-labelledby="pfH"><div class="ph"><h3 id="pfH">Patch first</h3><span class="muted small">Exploited in the wild, newest and most dangerous first. Ransomware use and internet-facing devices jump the queue.</span></div><ol class="pf" id="pfList"></ol></section>
   <div class="filters"><input class="search" id="mq" type="search" placeholder="Search CVE, vendor or product" aria-label="Search the menu">
     <div class="seg" id="mf" role="group" aria-label="Filter"></div><label class="sortl">Sort <select id="ms"></select></label></div>
@@ -27,6 +32,9 @@ export async function mount(sec) {
   $("#ms").addEventListener("change", () => { sort = $("#ms").value; render(); });
   $("#mq").addEventListener("input", () => { query = $("#mq").value.trim().toLowerCase(); shown = 24; render(); });
   $("#menuMore").addEventListener("click", () => { shown += 24; render(); });
+  $("#jiSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; jiSort = b.dataset.s; jiShown = 6;
+    [...$("#jiSeg").children].forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); justIn(jiData); });
+  $("#jiMore").addEventListener("click", () => { jiShown += 8; justIn(jiData); });
   await refresh(); classicsUI();
 }
 export async function refresh() {
@@ -36,19 +44,37 @@ export async function refresh() {
   const ns = newSince("menu", list.map((x) => x.id)); fresh = ns.fresh; mark = ns.mark;
   render(); patchFirst(); justIn(c);
 }
+const RANK = { now: 0, week: 1, check: 2, cycle: 3 };
 function justIn(c) {
-  const box = $("#jiList"); if (!box) return;
-  const kev = (c?.kev || []).map((k) => ({ ...k, when: k.added, tag: "exploited" }));
-  const nvd = (c?.nvd || []).map((k) => ({ ...k, when: k.published, tag: k.sev || "new" }));
-  const rows = [...kev, ...nvd].filter((x) => x.when).sort((a, b) => b.when.localeCompare(a.when)).filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i).slice(0, 6);
-  $("#jiUpd").textContent = liveStamp();
-  put(box, rows.length ? rows.map((x) => { const full = list.find((y) => y.id === x.id) || x;
-    return h("li", h("button.ji", { type: "button", onclick: () => detail(full) }, h("span.pill.ji-" + x.tag, x.tag === "exploited" ? "exploited" : x.tag), h("span.mono", x.id),
-      h("span.ji-p", [x.vendor, x.product].filter(Boolean).join(" ") || (x.desc || "").slice(0, 60)), h("time", x.when))); }) : [h("li.muted.small", "Waiting for the live feed.")]);
+  const box = $("#jiList"); if (!box) return; jiData = c;
+  const full = new Map(list.map((x) => [x.id, x]));
+  const kev = (c?.kev || []).map((k) => ({ ...(full.get(k.id) || k), when: k.added, tag: "exploited" }));
+  const nvd = (c?.nvd || []).map((k) => ({ ...(full.get(k.id) || k), ...k, when: k.published, tag: "new" }));
+  const seen = new Set();
+  let rows = [...kev, ...nvd].filter((x) => x.when && !seen.has(x.id) && seen.add(x.id))
+    .sort((a, b) => b.when.localeCompare(a.when)).slice(0, 300).map((x) => ({ ...x, b: brief(x) }));
+  const newest = rows[0]?.when || "";
+  let groups = byProduct(rows);
+  if (jiSort === "urgent") groups = groups.map((g) => ({ ...g, items: [...g.items].sort((a, b) => RANK[a.b.urgency.level] - RANK[b.b.urgency.level]) }))
+    .sort((a, b) => RANK[a.items[0].b.urgency.level] - RANK[b.items[0].b.urgency.level] || b.items[0].when.localeCompare(a.items[0].when));
+  $("#jiUpd").textContent = freshStamp(newest);
+  $("#jiMore").hidden = groups.length <= jiShown;
+  const timeEl = (x) => h("time", { title: x.when.length > 10 ? new Date(x.when).toLocaleString() : x.when }, (x.tag === "exploited" ? "added " : "") + when(x.when));
+  put(box, groups.length ? groups.slice(0, jiShown).map((g) => {
+    const [x, ...more] = g.items;
+    return h("li.ji-g",
+      h("button.ji", { type: "button", onclick: () => detail(x) },
+        h("span.ji-top", urgencyPill(x.b.urgency), x.tag === "exploited" ? h("span.pill.ji-exploited", "exploited") : null, h("span.mono", x.id),
+          h("span.ji-p", [x.vendor, x.product].filter(Boolean).join(" ") || "Product not named yet"), more.length ? h("span.ji-n", `+${more.length} more`) : null, timeEl(x)),
+        h("span.ji-gist", x.b.gist)),
+      more.length ? h("details.ji-more", h("summary", `${more.length} more for ${x.b.product}`),
+        h("ol", more.slice(0, 12).map((y) => h("li", h("button.ji.sm", { type: "button", onclick: () => detail(y) },
+          h("span.ji-top", urgencyPill(y.b.urgency), h("span.mono", y.id), h("span.ji-p", y.b.weak.name), timeEl(y))))))) : null);
+  }) : [h("li.muted.small", "Waiting for the live feed.")]);
 }
 function patchFirst() {
   const score = (c) => (c.ransomware ? 40 : 0) + (isEdge(c) ? 30 : 0) + (c.epss || 0) * 30 + Math.max(0, 30 - (Date.now() - Date.parse(c.date || 0)) / 864e5);
-  const top = list.filter((c) => c.kev && !c.snapshot).sort((a, b) => score(b) - score(a)).slice(0, 6);
+  const top = oneEach(list.filter((c) => c.kev && !c.snapshot).sort((a, b) => score(b) - score(a))).slice(0, 6);
   const box = $("#pfList"); if (!top.length) { box.closest("section").hidden = true; return; }
   put(box, top.map((c) => h("li", h("button.pf-i", { type: "button", onclick: () => detail(c) },
     h("span.mono", c.id), h("b", [c.vendor, c.product].filter(Boolean).join(" ")),

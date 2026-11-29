@@ -3,7 +3,7 @@ import { $, h, html, put, store, arr, obj, num, str, pick, fresh, rnd, toast, on
 import { sfx, sfx2, sting } from "../audio.js";
 import { avatar } from "../art.js";
 import { bump, earn, xp, today } from "../state.js";
-import { loaded, load, cveList } from "../data.js";
+import { loaded, load, cveList, oneEach } from "../data.js";
 import { CAST, ROUTES, WRONG, CISO_LINES, CISO_STATES, CH_LABEL, CH_SOUND, TOOLS, PEBKAC } from "../content/legacy.js";
 import { T, LIVE, VARS } from "../content/tickets.js";
 import { genTicket, SCENE_COUNT } from "../content/deskgen.js";
@@ -15,7 +15,7 @@ function fill(s, extra = {}) { return s.replace(/\{(\w+)\}/g, (_, k) => extra[k]
 function makeTicket() {
   let tpl = null, extra = {};
   if (rnd() < 0.22) {
-    const c = cveList(loaded("cves")).filter((x) => x.kev).slice(0, 10);
+    const c = oneEach(cveList(loaded("cves")).filter((x) => x.kev)).slice(0, 10);
     const n = (loaded("news")?.security || []).slice(0, 15);
     const live = fresh("liveTicket", LIVE.map((_, i) => i), (x) => x, 0.5);
     if (live < 2 && c.length) { const x = pick(c); tpl = LIVE[live]; extra = { vendor: x.vendor || "a vendor", product: x.product || "that product", id: x.id }; }

@@ -1,9 +1,11 @@
 // CVE cards and detail view, shared by the lounge, radar and CVE menu.
 // Roasts are generated from the bug class and product, picked deterministically per CVE,
 // so the same CVE always gets the same joke and different CVEs rarely share one.
-import { h, ext, modal, mulberry32, seedFrom, pick, store, arr, daysSince } from "./core.js";
+import { h, ext, modal, mulberry32, seedFrom, pick, store, arr } from "./core.js";
 import { bump } from "./state.js";
 import { sfx } from "./audio.js";
+import { briefBlock, refUrl } from "./cvebrief.js";
+import { when } from "./data.js";
 
 const ROASTS = {
   cmd: ["{p} will run any command you send it. Very open-minded.", "{p} treats user input as a suggestion box for the shell.", "Somewhere, a {p} developer concatenated a string and went to lunch.",
@@ -78,7 +80,7 @@ export function card(c, { fresh = false } = {}) {
     h("p.mc-prod.muted", [c.vendor, c.product].filter(Boolean).join(" · ")),
     h("p.roast", roast(c)),
     h("div.pills", h("span.pill.stp." + cls, st), sevPill(c), epssPill(c), isEdge(c) ? h("span.pill.p-high", "edge") : null,
-      c.date ? h("span.pill.p-unk", c.kev ? `KEV ${c.date}` : `published ${c.date}`) : null));
+      c.date ? h("span.pill.p-unk", c.kev ? `KEV ${when(c.date)}` : `published ${when(c.date)}`) : null));
   const open = () => detail(c);
   el.addEventListener("click", open); el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   return el;
@@ -86,24 +88,17 @@ export function card(c, { fresh = false } = {}) {
 
 export function detail(c) {
   if (c.kev) bump("kevRead");
-  const due = c.due ? daysSince(c.due) : null;
   const [st, cls] = status(c);
   modal([
     h("p.mono.muted", c.id),
     h("h2", c.title || productName(c)),
     h("div.pills", h("span.pill.stp." + cls, st), sevPill(c), epssPill(c), c.ransomware ? h("span.pill.p-crit", "used by ransomware") : null, isEdge(c) ? h("span.pill.p-high", "internet-facing edge device") : null),
-    h("p.roast.big", roast(c)), isEdge(c) ? h("p.muted", pick(EDGE_TAGS, mulberry32(seedFrom(c.id + "e")))) : null,
-    h("h3.sub3", "What it is"), h("p", c.desc || "No description yet. NVD analysis may still be pending."),
-    h("h3.sub3", "What to do"),
-    h("ul.tight",
-      c.action ? h("li", c.action) : h("li", "Check whether you run it. If you do, apply the vendor fix or mitigation."),
-      c.due ? h("li", due > 0 ? `CISA's federal deadline (${c.due}) passed ${due} days ago.` : `CISA's federal deadline: ${c.due}${due !== null ? ` (in ${-due} days)` : ""}.`) : null,
-      isEdge(c) ? h("li", "For edge devices: patch, then look for signs of compromise. Exploitation often starts before the advisory.") : null,
-      h("li", "Hunt for it: search your asset inventory and EDR for the product name, then check logs around the device."),
-    ),
+    briefBlock(c),
+    h("h3.sub3", "What the advisory says"), h("p", c.desc || "No description yet."),
+    h("p.roast", roast(c)), isEdge(c) ? h("p.muted", pick(EDGE_TAGS, mulberry32(seedFrom(c.id + "e")))) : null,
     h("p.hug", hug(c)),
-    c.refs?.length ? h("div", h("h3.sub3", "Vendor advisory"), h("ul.tight", c.refs.map((u) => { let host = u; try { host = new URL(u).hostname.replace(/^www\./, ""); } catch { /* keep */ } return h("li", ext(u, host), h("span.muted.small", " (opens the vendor's page)")); }))) : null,
-    h("p.links", ext(`https://nvd.nist.gov/vuln/detail/${c.id}`, "NVD entry"), c.kev ? ext("https://www.cisa.gov/known-exploited-vulnerabilities-catalog", "CISA KEV catalog") : null,
+    c.refs?.length ? h("div", h("h3.sub3", "References"), h("ul.tight", c.refs.map(refUrl).filter(Boolean).map((u) => { let label = u; try { const x = new URL(u); label = (x.hostname.replace(/^www\./, "") + x.pathname).replace(/\/$/, ""); } catch { /* keep */ } return h("li", ext(u, label.length > 64 ? label.slice(0, 63) + "…" : label)); }))) : null,
+    h("p.links", ext(`https://www.cve.org/CVERecord?id=${c.id}`, "CVE record"), ext(`https://nvd.nist.gov/vuln/detail/${c.id}`, "NVD entry"), c.kev ? ext("https://www.cisa.gov/known-exploited-vulnerabilities-catalog", "CISA KEV catalog") : null,
       ext(`https://www.first.org/epss/`, "About EPSS")),
   ], { label: c.id });
 }

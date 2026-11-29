@@ -658,12 +658,12 @@ p.cert-by{margin:0 0 4px}
 .evi time{font:12px var(--mono);color:var(--muted);white-space:nowrap}
 @media (max-width:640px){.evi{grid-template-columns:1fr auto}.evk{grid-column:1/-1}}
 .jilist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
-.ji{width:100%;display:grid;grid-template-columns:92px 150px minmax(0,1fr) auto;gap:12px;align-items:center;text-align:left;padding:7px 12px;border-radius:9px;border:1px solid #1E2A4C;background:#0D1530;color:var(--text);font-size:13.5px;animation:mfIn .6s ease-out}
+.ji{width:100%;display:flex;flex-direction:column;gap:4px;text-align:left;padding:9px 12px;border-radius:9px;border:1px solid #1E2A4C;background:#0D1530;color:var(--text);font-size:13.5px;animation:mfIn .6s ease-out}
 .ji:hover{border-color:#33406A}
 .ji time{font:12px var(--mono);color:var(--muted)}
 .ji-p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pill.ji-exploited{background:#3A1424;color:#FF9F9F}.pill.ji-critical{background:#3A1424;color:#FF8A8A}.pill.ji-high{background:#3A2A10;color:#FFC870}
-@media (max-width:640px){.ji{grid-template-columns:auto 1fr}.ji-p,.ji time{grid-column:1/-1}}
+
 
 /* ---- Log parser and hunt queries ---- */
 .lp-res{margin-top:12px;display:flex;flex-direction:column;gap:12px}
@@ -763,3 +763,55 @@ p.cert-by{margin:0 0 4px}
 .ps-prev mark.pf:has(> div){display:block;width:max-content;max-width:100%}
 @media (max-width:640px){.mf-row{grid-template-columns:minmax(0,1fr) auto}.mf-t{display:none}.mf-p{grid-column:1/-1;order:3}.mf-v{white-space:nowrap}}
 .lchip.l-web i{background:#FFB547}.lchip.l-l3 i{background:#FF8C42}
+
+/* ---- Under attack: your own steps and contacts, country picker fits its panel ---- */
+.ua-cc{flex-wrap:wrap;white-space:normal}
+.ua-cc select{flex:1 1 160px;min-width:0;max-width:100%;width:100%}
+.ua-side .panel{min-width:0;overflow:hidden}
+.ua-steps li,.ua-tree li{display:flex;align-items:stretch;gap:6px}
+.ua-steps li>.ua-step,.ua-tree li>.ua-call{flex:1;min-width:0}
+.ua-mine{margin-left:8px;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;background:#2A1A44;color:#C3A8FF;vertical-align:1px}
+.ua-x{flex:none;width:30px;border-radius:8px;border:1px solid #1E2A4C;background:#0D1530;color:var(--muted);font-size:17px;line-height:1}
+.ua-x:hover{color:#FF8A8A;border-color:#5A2238}
+.ua-adder{margin:8px 0 2px}
+.ua-add{display:inline-flex;align-items:center;gap:10px;padding:8px 14px 8px 8px;border-radius:10px;border:1px dashed #3A4878;background:transparent;color:#C9D3F2;font:600 13.5px var(--body);transition:border-color .2s,background .2s}
+.ua-add:hover,.ua-add:focus-visible{border-color:#5CE1C6;background:#0F1E2A;color:#fff}
+.ua-plus{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#5CE1C6;color:#0B1124;font:800 17px/1 var(--body)}
+.ua-addf{display:flex;flex-wrap:wrap;gap:6px}
+.ua-addf input{flex:1 1 220px;min-width:0;background:#0B1124;border:1px solid #33406A;border-radius:8px;color:var(--text);padding:7px 10px;font:14px var(--body)}
+.ua-addf input:focus{outline:2px solid #5CE1C6;outline-offset:1px}
+
+/* v6.4: Just in, explained */
+.ji-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 10px}
+.ji-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.ji-top .ji-p{flex:1 1 160px;min-width:0;font-weight:600}
+.ji-top time{margin-left:auto}
+.ji-n{font-size:12px;color:#C3A8FF;background:#22183A;border-radius:999px;padding:1px 8px}
+.ji-gist{color:#C9D2EA;font-size:13.5px;line-height:1.45}
+.ji.sm{padding:6px 10px;font-size:13px}
+.ji-more{margin:4px 0 2px 14px}
+.ji-more summary{cursor:pointer;color:var(--muted);font-size:13px;padding:3px 0}
+.ji-more ol{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.upill{display:inline-flex;align-items:center;font-size:11.5px;font-weight:700;letter-spacing:.01em;border-radius:999px;padding:2px 9px;white-space:nowrap}
+.u-now{background:#3A1424;color:#FF9F9F}
+.u-week{background:#3A2A10;color:#FFC870}
+.u-cycle{background:#10302C;color:#7BE8D2}
+.u-check{background:#1E2A4C;color:#AEB8D6}
+.gist{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+/* the gist block in the CVE detail view */
+.cbrief{border:1px solid #26335C;border-left-width:4px;border-radius:12px;background:#0D1530;padding:14px 16px;margin:12px 0 6px}
+.cbrief.u-now{border-left-color:#FF6B6B}.cbrief.u-week{border-left-color:#FFB547}.cbrief.u-cycle{border-left-color:#5CE1C6}.cbrief.u-check{border-left-color:#6B7799}
+.cbrief.u-now,.cbrief.u-week,.cbrief.u-cycle,.cbrief.u-check{color:var(--text)}
+.cb-head{display:flex;gap:10px;align-items:flex-start}
+.cb-head .upill{margin-top:2px;flex:none}
+.cb-gist{margin:0;font-size:16px;font-weight:600;line-height:1.4}
+.cb-why{margin:8px 0 0;color:var(--muted);font-size:13px}
+.cb-grid{display:grid;grid-template-columns:130px minmax(0,1fr);gap:7px 14px;margin:12px 0 4px}
+.cb-row{display:contents}
+.cb-row dt{color:var(--muted);font-size:13px}
+.cb-row dd{margin:0;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.cb-todo{margin:4px 0 8px;padding-left:20px}.cb-todo li{margin:3px 0}
+.cb-link{margin:6px 0 2px}
+@media (max-width:560px){.cb-grid{grid-template-columns:1fr}.cb-row dt{margin-top:4px}}
+.evn{color:#C3A8FF;font-weight:600}
+.mf-trend{color:var(--muted);font-style:italic}

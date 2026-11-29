@@ -55,18 +55,23 @@ The 3-hourly pipeline is the full refresh. The fast-moving parts (attack flows, 
    | `ABUSECH_AUTH_KEY` | New malware samples and malware URLs in the live feed | Same key as GitHub, if you have one |
    | `NVD_API_KEY` | Higher NVD limits for new CVEs | Same key as GitHub, if you have one |
    | `GITHUB_TOKEN` | Higher limits for AI advisories and rule changes | A fine-grained token with **no** permissions (public data only), 1-year expiry |
-
-   | `LIVE_INGEST_SECRET` | Live SANS ISC (Infocon level, most-scanned ports), pushed hourly from GitHub | A random string, see step 3 |
+   | `LIVE_INGEST_SECRET` | Live SANS ISC (hourly) and brand-new CVEs (every 5 minutes), pushed from GitHub | A random string, see step 3 |
 
    Every one is optional. Without the Radar token the map keeps working from the 3-hourly snapshot.
-3. **Live SANS ISC.** SANS refuses requests from Cloudflare's servers, so the `isc-live` GitHub workflow fetches ISC once an hour and pushes it to `/api/ingest`. Make one secret and put the **same value** in both places:
+3. **Pushed data: SANS ISC and new CVEs.** Two GitHub workflows push to `/api/ingest`:
+   * `isc-live` (hourly): SANS refuses Cloudflare's servers, so GitHub fetches ISC and pushes it.
+   * `live-feed` (every 5 minutes): reads the CVE Program's own list (cvelistV5), which has new CVEs hours or days before NVD, and pushes each new one with its versions, fix, CWE, CVSS and exploit signals. The same job then calls `/api/live` for every feed, so sources refresh on time even when nobody has the site open.
+
+   Both use one secret. Make it and put the **same value** in both places:
    ```bash
    openssl rand -hex 32
    ```
    * Cloudflare: **fp-cafe → Settings → Variables and Secrets → Add**, type **Secret**, name `LIVE_INGEST_SECRET`.
    * GitHub: **repo → Settings → Secrets and variables → Actions → New repository secret**, name `LIVE_INGEST_SECRET`.
 
-   Without the secret, `/api/ingest` answers 404 and the workflow skips itself. If the site moves to its own domain, add a repository **variable** (not a secret) `SITE_URL`, for example `https://fpcafe.example`.
+   Without the secret, `/api/ingest` answers 404 and the workflows skip the push. If the site moves to its own domain, add a repository **variable** (not a secret) `SITE_URL`, for example `https://fpcafe.example`.
+
+   The 5-minute job is free on a **public** repository. On a private one it would use about 9,000 Actions minutes a month, more than the free 2,000, so change its cron to `*/20 * * * *` there. GitHub can start scheduled runs a few minutes late when it is busy; every list on the site shows the age of its newest item, so a late run never looks fresh.
 4. **Redeploy** (push any commit, or **Deployments → … → Retry deployment**).
 
 Check it:
@@ -81,4 +86,5 @@ The data job pushes to `main`. The `protect-main` ruleset (restrict deletions, b
 ## 5. Limits worth knowing
 * Cloudflare Pages free plan: 500 builds a month. The refresh runs at most 8 times a day (about 240 builds a month), and only commits when data changed.
 * Pages Functions free plan: 100,000 requests a day. D1 free plan: 5 million reads a day.
+* `live-feed` makes about 25 requests to `/api/live` and one to `/api/ingest` every 5 minutes (about 7,500 a day) and one D1 write per push.
 * `/api/live`: an open tab asks for the feeds of the page on screen every 1.5 to 5 minutes, and only while the tab is visible. That's about 30 to 40 requests an hour per open tab. If the site gets popular, add a Cloudflare rate-limiting rule for `/api/live` (for example 60 requests a minute per IP).

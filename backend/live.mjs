@@ -159,7 +159,7 @@ function nvdItem(v) {
     const p = String(m.criteria || "").split(":"); if (p.length > 5 && p[3] !== "*" && p[3] !== "-") { vendor = p[3]; product = p[4]; break outer; }
   }
   const cwe = [...new Set((c.weaknesses || []).flatMap((w) => (w.description || []).map((d) => String(d.value))).filter((x) => /^CWE-\d+$/.test(x)))].slice(0, 3);
-  return { id, published: iso(c.published).slice(0, 10), desc: clean(desc, 420), cvss, sev: ["critical", "high", "medium", "low", "none"].includes(sev) ? sev : "", vector,
+  return { id, published: iso(c.published).replace(/\.\d{3}Z$/, "Z"), desc: clean(desc, 420), cvss, sev: ["critical", "high", "medium", "low", "none"].includes(sev) ? sev : "", vector,
     vendor: clean(vendor.replace(/_/g, " "), 60), product: clean(product.replace(/_/g, " "), 80), cwe,
     kev: c.cisaExploitAdd ? { added: iso(c.cisaExploitAdd).slice(0, 10), due: iso(c.cisaActionDue).slice(0, 10), title: clean(c.cisaVulnerabilityName, 140), action: clean(c.cisaRequiredAction, 260) } : null };
 }
@@ -218,7 +218,7 @@ export const SOURCES = {
     }
     return { countries: top(byc, 40), malware: top(bym, 10), recent: recent.sort(byDate).slice(0, 25) };
   } },
-  rw: { ttl: 10 * MIN, cost: 2, async run(fx) {
+  rw: { ttl: 6 * MIN, cost: 2, async run(fx) {
     const rows = await fx("https://api.ransomware.live/v2/recentvictims", { timeout: 15000 });
     if (!Array.isArray(rows)) throw new Error("not a list");
     // Only the group, country, sector and time are read. Victim names, domains and descriptions never are.
@@ -241,16 +241,17 @@ export const SOURCES = {
   // SANS ISC refuses requests from Cloudflare's servers, so GitHub Actions fetches it once an hour (the rate SANS
   // asks for) and pushes it here through POST /api/ingest. The worker never calls ISC itself.
   isc: { ttl: 75 * MIN, cost: 0, push: true, run() { throw new Error("pushed by GitHub Actions"); } },
-  "nvd:crit": { ttl: 20 * MIN, cost: 2, async run(fx, env, now) {
+  cvenew: { ttl: 15 * MIN, cost: 0, push: true, run() { throw new Error("pushed by GitHub Actions"); } },   // CVE Program list, every 5 min
+  "nvd:crit": { ttl: 10 * MIN, cost: 2, async run(fx, env, now) {
     return nvdNewest(fx, env, `pubStartDate=${nvdDate(now - 3 * 864e5)}&pubEndDate=${nvdDate(now)}&cvssV3Severity=CRITICAL`, 40);
   } },
-  "nvd:high": { ttl: 20 * MIN, cost: 2, async run(fx, env, now) {
+  "nvd:high": { ttl: 10 * MIN, cost: 2, async run(fx, env, now) {
     return nvdNewest(fx, env, `pubStartDate=${nvdDate(now - 1.5 * 864e5)}&pubEndDate=${nvdDate(now)}&cvssV3Severity=HIGH`, 40);
   } },
-  "nvd:kev": { ttl: 30 * MIN, cost: 2, async run(fx, env, now) {
+  "nvd:kev": { ttl: 20 * MIN, cost: 2, async run(fx, env, now) {
     return nvdNewest(fx, env, `hasKev&kevStartDate=${nvdDate(now - 30 * 864e5)}&kevEndDate=${nvdDate(now)}`, 40);
   } },
-  "gh:adv": { ttl: 20 * MIN, cost: 2, async run(fx, env) {
+  "gh:adv": { ttl: 15 * MIN, cost: 2, async run(fx, env) {
     const out = [];
     await Promise.all(Object.entries(AI_PKGS).map(async ([eco, pkgs]) => {
       const rows = await fx(`${GH}/advisories?type=reviewed&ecosystem=${eco}&affects=${encodeURIComponent(pkgs.join(","))}&per_page=15&sort=published&direction=desc`, { headers: ghHeaders(env) });
@@ -264,7 +265,7 @@ export const SOURCES = {
     }));
     return out.filter((a) => a.u && a.d).sort(byDate).slice(0, 30);
   } },
-  "gh:det": { ttl: 20 * MIN, cost: 1, async run(fx, env) {
+  "gh:det": { ttl: 15 * MIN, cost: 1, async run(fx, env) {
     const out = [];
     await Promise.all(DET_REPOS.map(async ([name, repo, path]) => {
       const rows = await fx(`${GH}/repos/${repo}/commits?path=${path}&per_page=8`, { headers: ghHeaders(env) });
@@ -306,12 +307,13 @@ export const FEEDS = {
   events: { sources: ["rw", "c2", "urlhaus", "bazaar"], build(have) {
     return [...(body(have, "rw") || []), ...(body(have, "c2")?.recent || []), ...(body(have, "urlhaus") || []), ...(body(have, "bazaar") || [])].sort(byDate).slice(0, 120);
   } },
-  cves: { sources: ["nvd:crit", "nvd:high", "nvd:kev"], build(have) {
+  cves: { sources: ["nvd:crit", "nvd:high", "nvd:kev", "cvenew"], build(have, now) {
     const nvd = new Map();
     for (const it of [...(body(have, "nvd:crit") || []), ...(body(have, "nvd:high") || [])]) nvd.set(it.id, it);
     const kev = (body(have, "nvd:kev") || []).filter((x) => x.kev).map((x) => ({ id: x.id, vendor: x.vendor, product: x.product, title: x.kev.title, desc: x.desc, action: x.kev.action,
       added: x.kev.added, due: x.kev.due, cwe: x.cwe, cvss: x.cvss, sev: x.sev })).sort((a, b) => b.added.localeCompare(a.added));
-    return { nvd: [...nvd.values()].map(({ kev: _k, ...rest }) => rest).sort((a, b) => b.published.localeCompare(a.published)).slice(0, 80), kev };
+    const fresh = have.cvenew?.ok && now - have.cvenew.ts < 2 * 60 * MIN ? have.cvenew.body?.items || [] : [];   // pushed every 5 min; 2 h old means the job stopped
+    return { nvd: [...nvd.values()].map(({ kev: _k, ...rest }) => rest).sort((a, b) => b.published.localeCompare(a.published)).slice(0, 80), kev, fresh };
   } },
   news: { sources: [...rss("security"), ...rss("gov")], build(have) {
     const g = (grp, rules) => tag(rss(grp).flatMap((k) => body(have, k) || []), rules).sort(byDate).slice(0, 60);
@@ -357,7 +359,7 @@ export async function serveLive({ feeds, env = {}, store = memoryStore(), fx = m
   const age = (k) => (have[k] ? now - have[k].ts : Infinity);
   const due = (k) => { const s = SOURCES[k]; const ttl = have[k] && !have[k].ok ? Math.min(s.ttl, 5 * MIN) : s.ttl; return age(k) >= ttl; };
   const stale = keys.filter((k) => !SOURCES[k].push && due(k)).sort((a, b) => age(b) - age(a));
-  const pick = []; let spent = 0;
+  const pick = []; let spent = 0;   // what doesn't fit the budget waits for the next request; "pending" says how much
   for (const k of stale) { const c = SOURCES[k].cost; if (spent + c > BUDGET) continue; pick.push(k); spent += c; if (spent >= BUDGET) break; }
   await Promise.all(pick.map(async (k) => {
     let row;
@@ -367,7 +369,7 @@ export async function serveLive({ feeds, env = {}, store = memoryStore(), fx = m
   }));
   const out = {}; for (const f of feeds) out[f] = FEEDS[f].build(have, now);
   const src = Object.fromEntries(keys.map((k) => [k, have[k] ? { age: Math.round(age(k) / 1000), ok: have[k].ok && have[k].body !== null, ...(have[k].err ? { err: have[k].err } : {}) } : { age: null, ok: false }]));
-  return { generated: new Date(now).toISOString(), feeds: out, src };
+  return { generated: new Date(now).toISOString(), feeds: out, src, pending: stale.length - pick.length };
 }
 
 // ---------- pushed data (POST /api/ingest) ----------
@@ -381,7 +383,33 @@ export function cleanIsc(d) {
   return { infocon: ["green", "yellow", "orange", "red"].includes(infocon) ? infocon : "", day: /^\d{4}-\d\d-\d\d$/.test(day) ? day : "",
     today: ports.reduce((s, r) => s + r[1], 0), ports };
 }
-export const INGEST = { isc: cleanIsc };
+const VECTOR = /^CVSS:[34]\.[01](\/[A-Za-z]{1,3}:[A-Za-z]{1,2}){4,40}$/;
+const strs = (a, n, len) => (Array.isArray(a) ? a : []).map((x) => clean(x, len)).filter(Boolean).slice(0, n);
+function cveNewItem(x) {
+  if (!x || typeof x !== "object" || !CVE.test(String(x.id))) return null;
+  const pub = iso(x.pub); if (!pub) return null;
+  const vector = typeof x.vector === "string" && VECTOR.test(x.vector) ? x.vector : "";
+  const sev = ["critical", "high", "medium", "low", "none"].includes(x.sev) ? x.sev : "";
+  return { id: x.id, pub: pub.replace(/\.\d{3}Z$/, "Z"), upd: (iso(x.upd) || pub).replace(/\.\d{3}Z$/, "Z"),
+    title: clean(x.title, 140), desc: clean(x.desc, 320), vendor: clean(x.vendor, 60), product: clean(x.product, 80), more: num(x.more, 0, 999) ?? 0,
+    affected: strs(x.affected, 5, 60), fixed: strs(x.fixed, 4, 40),
+    cwe: (Array.isArray(x.cwe) ? x.cwe : []).filter((c) => Array.isArray(c) && /^CWE-\d{1,5}$/.test(c[0])).slice(0, 2).map((c) => [c[0], clean(c[1], 90)]),
+    cvss: x.cvss === null ? null : num(x.cvss, 0, 10), sev, vector,
+    exploit: ["poc", "active"].includes(x.exploit) ? x.exploit : "", auto: typeof x.auto === "boolean" ? x.auto : null,
+    impact: ["partial", "total"].includes(x.impact) ? x.impact : "",
+    refs: (Array.isArray(x.refs) ? x.refs : []).map((r) => ({ u: safeUrl(r?.u), k: ["vendor-advisory", "patch", "release-notes", "mitigation", "exploit"].includes(r?.k) ? r.k : "other" }))
+      .filter((r) => r.u && r.u.length <= 300).slice(0, 4),
+    cna: clean(x.cna, 40) };
+}
+export function cleanCveNew(d) {
+  if (!d || typeof d !== "object" || !Array.isArray(d.items)) throw new HttpError(400, "bad data");
+  const seen = new Set(); const items = [];
+  for (const raw of d.items.slice(0, 260)) { const x = cveNewItem(raw); if (x && !seen.has(x.id)) { seen.add(x.id); items.push(x); } }
+  items.sort((a, b) => b.pub.localeCompare(a.pub));
+  return { items: items.slice(0, 240) };
+}
+// max: body size allowed for that source. brief: what the reply echoes back.
+export const INGEST = { isc: { clean: cleanIsc, max: 4096, brief: (d) => d }, cvenew: { clean: cleanCveNew, max: 240_000, brief: (d) => ({ items: d.items.length, newest: d.items[0]?.pub || "" }) } };
 async function digest(s) { return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s)))); }
 /** Constant-time comparison: both sides are hashed first, so length and content leak nothing. */
 export async function sameSecret(a, b) {
@@ -394,10 +422,12 @@ export async function ingest({ request, env, store, now = Date.now() }) {
   if (secret.length < 32) throw new HttpError(404, "not found");                // switched off until the secret is set
   const m = (request.headers.get("Authorization") || "").match(/^Bearer ([A-Za-z0-9+/=_-]{32,200})$/);
   if (!m || !(await sameSecret(m[1], secret))) throw new HttpError(401, "unauthorised");
-  const body = await readJson(request, 4096);
+  const body = await readJson(request, 240_000);                           // only reached with the right secret
   const source = String(body.source || "");
   if (!Object.hasOwn(INGEST, source)) throw new HttpError(400, "unknown source");
-  const data = INGEST[source](body.data);
+  const kind = INGEST[source];
+  if (JSON.stringify(body.data ?? null).length > kind.max) throw new HttpError(413, "too large");
+  const data = kind.clean(body.data);
   await store.put(source, { ts: now, ok: true, body: data });
-  return { ok: true, source, stored: data };
+  return { ok: true, source, stored: kind.brief(data) };
 }

@@ -3,6 +3,7 @@
 import { $, h, html, put, ext, ago, store, obj, arr, str, copyText, toast } from "../core.js";
 import { load } from "../data.js";
 import { liveAt } from "../live.js";
+import { freshStamp } from "../livepanel.js";
 import { bump, xp } from "../state.js";
 import { sfx } from "../audio.js";
 import { PRACTICES, SELFCHECK, PLACES, KINDS } from "../content/playbook.js";
@@ -32,7 +33,7 @@ export async function mount(sec) {
 }
 export async function refresh() {
   const n = await load("news"); soc = n?.soc || [];
-  $("#socUpd").textContent = liveAt() ? `live · checked ${ago(new Date(liveAt()).toISOString())}` : n?.generated ? `refreshed ${ago(n.generated)}` : "";
+  $("#socUpd").textContent = liveAt() ? freshStamp(soc[0]?.d || "") : n?.generated ? `refreshed ${ago(n.generated)}` : "";
   const T = [["all", "All"], ["detection", "Detection"], ["ir", "Incidents"], ["practice", "How teams work"], ["threat", "Threats"]];
   let cur = "all";
   const draw = () => put($("#socFeed"), (soc.filter((x) => cur === "all" || x.g.includes(cur)).slice(0, 14).map((x) => h("li", ext(x.u, x.t), h("span.muted", ` · ${x.s} · ${ago(x.d)}`), x.x ? h("p.small.muted", x.x) : null)))

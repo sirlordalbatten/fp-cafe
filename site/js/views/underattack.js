@@ -24,7 +24,7 @@ export async function mount(sec) {
         h("section.panel", h("div.ph", h("h3", "Notes"), h("span.muted.small", "kept in this browser only")),
           h("form.ua-note", { id: "uaNoteF" }, h("input", { id: "uaNote", type: "text", maxlength: "300", placeholder: "What did you see or do?", "aria-label": "Add a note", autocomplete: "off" }), h("button.btn.sm", { type: "submit" }, "Add")),
           h("ol.ua-notes", { id: "uaNotes" })),
-        h("section.panel", h("div.ph", h("h3", "Who to call")), h("ol.ua-tree", { id: "uaTree" }),
+        h("section.panel", h("div.ph", h("h3", "Who to call")), h("ol.ua-tree", { id: "uaTree" }), h("div", { id: "uaTreeAdd" }),
           h("label.ua-cc", "Your country ", h("select", { id: "uaCC" })), h("div", { id: "uaContacts" })),
         h("section.panel", h("div.ph", h("h3", "Active right now"), h("span.muted.small", { id: "uaLiveUpd" })), h("div", { id: "uaLive" })),
         h("section.panel", h("div.ph", h("h3", "Official guides")), h("ul.hl", { id: "uaGuides" })))));
@@ -51,30 +51,71 @@ function picker() {
     h("span.ua-pn", p.n), cur?.pb === p.id ? h("span.ua-live", "In progress") : null)));
 }
 
+// ---------- your own steps and contacts (kept in this browser, tidy and capped) ----------
+const MAX_CUSTOM = 8;
+const custom = () => { const c = obj(store.get("uaCustom", null)); return { steps: obj(c.steps), calls: arr(c.calls).filter((x) => x && typeof x.t === "string").slice(0, 12) }; };
+const saveCustom = (c) => store.set("uaCustom", c);
+const myId = () => Math.random().toString(36).slice(2, 9);
+const mySteps = (pid, k) => arr(custom().steps[pid]?.[k]).filter((x) => x && typeof x.t === "string" && /^[a-z0-9]{4,12}$/.test(x.id));
+function addStep(pid, k, text) {
+  const c = custom(); const list = mySteps(pid, k); if (list.length >= MAX_CUSTOM) { toast(`Up to ${MAX_CUSTOM} of your own steps per phase.`); return; }
+  c.steps[pid] = { ...obj(c.steps[pid]), [k]: [...list, { id: myId(), t: text.slice(0, 140) }] }; saveCustom(c);
+}
+function removeStep(pid, k, id) { const c = custom(); c.steps[pid] = { ...obj(c.steps[pid]), [k]: mySteps(pid, k).filter((x) => x.id !== id) }; saveCustom(c); }
+
+// An inline "+ Add" control: one tidy button that opens a one-line form, and closes again after adding.
+function adder(label, placeholder, max, onAdd) {
+  const wrap = h("div.ua-adder");
+  const closed = () => put(wrap, h("button.ua-add", { type: "button", onclick: open }, h("span.ua-plus", { "aria-hidden": "true" }, "+"), label));
+  function open() {
+    const inp = h("input", { type: "text", maxlength: String(max), placeholder, "aria-label": label, autocomplete: "off" });
+    const go = () => { const v = inp.value.replace(/\s+/g, " ").trim(); if (!v) { closed(); return; } onAdd(v); closed(); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") closed(); });
+    put(wrap, h("div.ua-addf", inp, h("button.btn.sm", { type: "button", onclick: go }, "Add"), h("button.btn.sm.ghost", { type: "button", onclick: closed }, "Cancel")));
+    inp.focus({ preventScroll: true });
+  }
+  closed(); return wrap;
+}
+
 // ---------- the playbook ----------
+const stepsOf = (p, k) => [...(p.steps[k] || []).map((t, j) => ({ key: `${p.id}:${k}:${j}`, t })), ...mySteps(p.id, k).map((x) => ({ key: `${p.id}:${k}:c-${x.id}`, t: x.t, id: x.id }))];
+const hhmm = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+function stepEl(p, k, s, done) {
+  const at = done[s.key];
+  const btn = h("button.ua-step" + (at ? ".done" : ""), { type: "button", role: "checkbox", "aria-checked": String(!!at), dataset: { key: s.key }, onclick: () => toggle(s.key, s.t, btn) },
+    h("span.ua-box", { "aria-hidden": "true" }), h("span.ua-st", s.t, s.id ? h("span.ua-mine", "yours") : null), h("span.ua-at", at ? hhmm(at) : ""));
+  return h("li" + (s.id ? ".mine" : ""), btn, s.id ? h("button.ua-x", { type: "button", "aria-label": "Remove your step", title: "Remove", onclick: () => { removeStep(p.id, k, s.id); phaseList(p, k); progressUI(); } }, "×") : null);
+}
+function phaseList(p, k) {
+  const ol = document.querySelector(`#uaBook ol[data-phase="${k}"]`); if (!ol) return;
+  const cur = inc(); const done = cur?.pb === p.id ? cur.done : {};
+  put(ol, stepsOf(p, k).map((s) => stepEl(p, k, s, done)));
+}
 function book(swap) {
   const p = pb(); const cur = inc(); const mine = cur?.pb === p.id ? cur : null;
   const done = mine ? mine.done : {};
-  const total = PHASES.reduce((n, [k]) => n + (p.steps[k] || []).length, 0); const ticked = Object.keys(done).filter((k) => k.startsWith(p.id + ":")).length;
-  const ring = progress(ticked, total);
   put($("#uaBook"),
-    h("header.ua-head.t-" + p.tone, ring, h("div", h("h2", p.n), h("p.ua-sign", h("b", "Signs: "), p.sign),
+    h("header.ua-head.t-" + p.tone, h("div.ua-ringw", { id: "uaRing" }), h("div", h("h2", p.n), h("p.ua-sign", h("b", "Signs: "), p.sign),
       p.attack.length ? h("p.ua-attack", "MITRE ATT&CK ", p.attack.map((t) => ext(`https://attack.mitre.org/techniques/${t.replace(".", "/")}/`, t, "chip"))) : null)),
     h("div.ua-two",
       h("section.ua-dont", h("h3", "Do not"), h("ul", p.dont.map((x) => h("li", x)))),
       h("section.ua-ev", h("h3", "Keep this evidence"), h("ul", p.evidence.map((x) => h("li", x))))),
     mine ? null : h("p.ua-hint", "Ticking steps and adding notes is easier with the clock running. Press ", h("b", "Start incident"), " on the incident clock."),
-    PHASES.map(([k, label], i) => {
-      const steps = p.steps[k] || []; if (!steps.length) return null;
-      const n = steps.filter((_, j) => done[`${p.id}:${k}:${j}`]).length;
-      return h("section.ua-phase", h("h3", h("span.ua-num", String(i + 1)), label, h("span.ua-pc", `${n}/${steps.length}`)),
-        h("ol.ua-steps", steps.map((s, j) => {
-          const key = `${p.id}:${k}:${j}`; const at = done[key];
-          return h("li", h("button.ua-step" + (at ? ".done" : ""), { type: "button", role: "checkbox", "aria-checked": String(!!at), onclick: () => toggle(key, s) },
-            h("span.ua-box", { "aria-hidden": "true" }), h("span.ua-st", s), at ? h("span.ua-at", new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })) : null));
-        })));
-    }));
+    PHASES.map(([k, label], i) => h("section.ua-phase", h("h3", h("span.ua-num", String(i + 1)), label, h("span.ua-pc", { dataset: { phase: k } })),
+      h("ol.ua-steps", { dataset: { phase: k } }, stepsOf(p, k).map((s) => stepEl(p, k, s, done))),
+      adder("Add a step", "Your own step, e.g. Call the hosting provider's NOC", 140, (v) => { addStep(p.id, k, v); phaseList(p, k); progressUI(); }))));
+  progressUI();
   if (swap) { const b = $("#uaBook"); b.classList.remove("swap"); void b.offsetWidth; b.classList.add("swap"); }
+}
+// Counters and the ring are updated in place, so ticking a box never moves the page.
+function progressUI() {
+  const p = pb(); const cur = inc(); const done = cur?.pb === p.id ? cur.done : {};
+  let n = 0, total = 0;
+  for (const [k] of PHASES) {
+    const list = stepsOf(p, k); const d = list.filter((s) => done[s.key]).length; n += d; total += list.length;
+    const pc = document.querySelector(`#uaBook .ua-pc[data-phase="${k}"]`); if (pc) pc.textContent = `${d}/${list.length}`;
+  }
+  const w = $("#uaRing"); if (w) { w.title = `${n} of ${total} steps done`; put(w, progress(n, total)); }
 }
 function progress(n, total) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 44 44"); svg.setAttribute("class", "ua-ring"); svg.setAttribute("aria-hidden", "true");
@@ -82,13 +123,17 @@ function progress(n, total) {
   const pct = total ? n / total : 0;
   svg.append(...[c("bg"), pct ? c("fg", { pathLength: 100, "stroke-dasharray": `${(pct * 100).toFixed(1)} 100`, transform: "rotate(-90 22 22)" }) : null].filter(Boolean));
   const t = document.createElementNS(svg.namespaceURI, "text"); t.setAttribute("x", 22); t.setAttribute("y", 26); t.setAttribute("text-anchor", "middle"); t.textContent = Math.round(pct * 100) + "%"; svg.append(t);
-  return h("div.ua-ringw", { title: `${n} of ${total} steps done` }, svg);
+  return svg;
 }
-function toggle(key, text) {
+function toggle(key, text, btn) {
   let cur = inc();
-  if (!cur || cur.pb !== sel) { if (cur) { toast("Another incident is running. End it first, or switch back to it."); return; } cur = start(); }
-  if (cur.done[key]) delete cur.done[key]; else { cur.done[key] = Date.now(); cur.notes.push({ ts: Date.now(), t: "Done: " + text, auto: true }); }
-  save(cur); book(); notesUI();
+  if (!cur || cur.pb !== sel) { if (cur) { toast("Another incident is running. End it first, or switch back to it."); return; } cur = start(); clock(); const hint = $("#uaBook .ua-hint"); if (hint) hint.textContent = "Clock started. Every tick and note is timestamped for the report."; }
+  const on = !cur.done[key];
+  if (on) { cur.done[key] = Date.now(); cur.notes.push({ ts: Date.now(), t: "Done: " + text, auto: true }); } else delete cur.done[key];
+  save(cur);
+  btn.classList.toggle("done", on); btn.setAttribute("aria-checked", String(on));
+  btn.querySelector(".ua-at").textContent = on ? hhmm(cur.done[key]) : "";
+  progressUI(); notesUI();
 }
 
 // ---------- incident clock ----------
@@ -118,8 +163,8 @@ function reportText() {
   const p = PLAYBOOKS.find((x) => x.id === cur.pb); const t = (ts) => new Date(ts).toLocaleString();
   const lines = [`Incident report: ${p.n}`, `Started: ${t(cur.start)}`, `Duration so far: ${fmtDur(Date.now() - cur.start)}`, ""];
   for (const [k, label] of PHASES) {
-    const steps = p.steps[k] || []; if (!steps.length) continue;
-    lines.push(label + ":"); steps.forEach((s, j) => { const at = cur.done[`${p.id}:${k}:${j}`]; lines.push(`  [${at ? "x" : " "}] ${s}${at ? ` (${t(at)})` : ""}`); }); lines.push("");
+    const steps = stepsOf(p, k); if (!steps.length) continue;
+    lines.push(label + ":"); steps.forEach((s) => { const at = cur.done[s.key]; lines.push(`  [${at ? "x" : " "}] ${s.t}${s.id ? " (own step)" : ""}${at ? ` (${t(at)})` : ""}`); }); lines.push("");
   }
   const called = Object.entries(cur.called); if (called.length) { lines.push("Contacted:"); called.forEach(([n, ts]) => lines.push(`  ${n} (${t(ts)})`)); lines.push(""); }
   lines.push("Timeline:"); cur.notes.forEach((n) => lines.push(`  ${t(n.ts)}  ${n.t}`));
@@ -143,11 +188,26 @@ function notesUI() {
 
 // ---------- who to call ----------
 function tree() {
-  const cur = inc(); const p = pb(); const called = cur?.pb === p.id ? cur.called : {};
-  put($("#uaTree"), [...CALL_TREE, ...p.extra].map((who) => h("li", h("button.ua-call" + (called[who] ? ".done" : ""), { type: "button", role: "checkbox", "aria-checked": String(!!called[who]),
-    onclick: () => { let c = inc(); if (!c || c.pb !== sel) { if (c) { toast("Another incident is running."); return; } c = start(); }
-      if (c.called[who]) delete c.called[who]; else { c.called[who] = Date.now(); c.notes.push({ ts: Date.now(), t: "Contacted: " + who, auto: true }); }
-      save(c); tree(); notesUI(); clock(); } }, h("span.ua-box", { "aria-hidden": "true" }), who))));
+  const p = pb();
+  const people = [...CALL_TREE.map((t) => ({ t })), ...p.extra.map((t) => ({ t })), ...custom().calls];
+  put($("#uaTree"), people.map((x) => callEl(x)));
+  const box = $("#uaTreeAdd");
+  if (box) put(box, adder("Add a contact", "Name and number, e.g. Hosting NOC +65 6123 4567", 120, (v) => {
+    const c = custom(); if (c.calls.length >= 12) { toast("Up to 12 of your own contacts."); return; }
+    c.calls.push({ id: myId(), t: v.slice(0, 120) }); saveCustom(c); tree();
+  }));
+}
+// Ticking a contact updates that row only, so the page never jumps.
+function callEl(x) {
+  const cur = inc(); const called = cur?.pb === sel ? cur.called : {};
+  const btn = h("button.ua-call" + (called[x.t] ? ".done" : ""), { type: "button", role: "checkbox", "aria-checked": String(!!called[x.t]), onclick: () => {
+    let c = inc(); if (!c || c.pb !== sel) { if (c) { toast("Another incident is running."); return; } c = start(); clock(); }
+    const on = !c.called[x.t];
+    if (on) { c.called[x.t] = Date.now(); c.notes.push({ ts: Date.now(), t: "Contacted: " + x.t, auto: true }); } else delete c.called[x.t];
+    save(c); btn.classList.toggle("done", on); btn.setAttribute("aria-checked", String(on)); notesUI();
+  } }, h("span.ua-box", { "aria-hidden": "true" }), h("span", x.t, x.id ? h("span.ua-mine", "yours") : null));
+  return h("li" + (x.id ? ".mine" : ""), btn, x.id ? h("button.ua-x", { type: "button", "aria-label": "Remove your contact", title: "Remove", onclick: () => {
+    const c = custom(); c.calls = c.calls.filter((y) => y.id !== x.id); saveCustom(c); tree(); } }, "×") : null);
 }
 function guessCC() {
   const saved = store.get("uaCC", ""); if (typeof saved === "string" && /^[A-Z]{2}$/.test(saved)) return saved;

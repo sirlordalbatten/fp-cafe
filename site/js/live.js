@@ -15,6 +15,28 @@ const ccv = (v, n = 40) => arr(v).filter((p) => Array.isArray(p) && p.length ===
 const named = (v, n = 8) => arr(v).filter((p) => Array.isArray(p) && p.length === 2).slice(0, n).map((p) => [t(p[0], 50), num(p[1], 0, 0, 100)]).filter((p) => p[0]);
 const news = (i) => ({ t: t(i?.t, 200), u: url(i?.u), s: t(i?.s, 60), d: isoOk(i?.d), x: "", g: arr(i?.g).map((g) => t(g, 20)).slice(0, 3) });
 const EV_KINDS = ["ransom", "c2", "url", "sample"];
+const SEVS = ["critical", "high", "medium", "low", "none"];
+const CWE_ID = /^CWE-\d{1,5}$/;
+const vec = (v) => (typeof v === "string" && /^CVSS:[34]\.[01](\/[A-Za-z]{1,3}:[A-Za-z]{1,2}){4,40}$/.test(v) ? v : "");
+const REF_KINDS = ["vendor-advisory", "patch", "release-notes", "mitigation", "exploit"];
+// A brand-new CVE straight from the CVE Program list (pushed every 5 minutes), in the shape the CVE pages use.
+function freshItem(k) {
+  const cwe = arr(k.cwe).filter((c) => Array.isArray(c) && CWE_ID.test(c[0])).slice(0, 2);
+  return { id: k.id, published: k.pub, pub: k.pub, title: t(k.title, 140), desc: t(k.desc, 320), vendor: t(k.vendor, 60), product: t(k.product, 80), more: num(k.more, 0, 0, 999),
+    cwe: cwe.map((c) => c[0]), cwen: cwe.map((c) => t(c[1], 90)), affected: arr(k.affected).map((x) => t(x, 60)).filter(Boolean).slice(0, 5), fixed: arr(k.fixed).map((x) => t(x, 40)).filter(Boolean).slice(0, 4),
+    cvss: k.cvss === null || k.cvss === undefined ? null : num(k.cvss, null, 0, 10), sev: SEVS.includes(k.sev) ? k.sev : "", vector: vec(k.vector),
+    exploit: ["poc", "active"].includes(k.exploit) ? k.exploit : "", auto: typeof k.auto === "boolean" ? k.auto : null, impact: ["partial", "total"].includes(k.impact) ? k.impact : "",
+    refs: arr(k.refs).map((r) => ({ u: url(r?.u), k: REF_KINDS.includes(r?.k) ? r.k : "other" })).filter((r) => r.u).slice(0, 4), cna: t(k.cna, 40), fresh: true };
+}
+const empty = (v) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
+/** Combine what NVD and the CVE Program say about one CVE: keep every field either side has. */
+function mergeCve(a, b) {
+  if (!a) return b; const out = { ...a };
+  for (const [k, v] of Object.entries(b)) if (!empty(v) && (empty(out[k]) || k === "cvss" || k === "sev" || k === "vector")) out[k] = v;
+  if ((a.published || "").length > (b.published || "").length) out.published = a.published;   // keep the exact time over a bare date
+  out.fresh = !!(a.fresh || b.fresh);
+  return out;
+}
 
 const CLEAN = {
   map(d) {
@@ -40,8 +62,9 @@ const CLEAN = {
       kev: arr(d.kev).filter((k) => CVE.test(k?.id)).slice(0, 60).map((k) => ({ id: k.id, vendor: t(k.vendor, 60), product: t(k.product, 80), title: t(k.title, 140), desc: t(k.desc, 420),
         action: t(k.action, 260), added: t(k.added, 10), due: t(k.due, 10), ransomware: false, cwe: arr(k.cwe).map((c) => t(c, 16)).slice(0, 3), refs: [],
         cvss: k.cvss === null ? null : num(k.cvss, null, 0, 10), sev: t(k.sev, 10) })),
-      nvd: arr(d.nvd).filter((k) => CVE.test(k?.id)).slice(0, 80).map((k) => ({ id: k.id, published: t(k.published, 10), desc: t(k.desc, 420), cvss: k.cvss === null ? null : num(k.cvss, null, 0, 10),
-        sev: t(k.sev, 10), vector: t(k.vector, 160), vendor: t(k.vendor, 60), product: t(k.product, 80), cwe: arr(k.cwe).map((c) => t(c, 16)).slice(0, 3) })),
+      nvd: arr(d.nvd).filter((k) => CVE.test(k?.id)).slice(0, 80).map((k) => ({ id: k.id, published: isoOk(k.published) ? t(k.published, 24) : "", desc: t(k.desc, 420), cvss: k.cvss === null ? null : num(k.cvss, null, 0, 10),
+        sev: SEVS.includes(k.sev) ? k.sev : "", vector: vec(k.vector), vendor: t(k.vendor, 60), product: t(k.product, 80), cwe: arr(k.cwe).filter((c) => CWE_ID.test(c)).slice(0, 3) })),
+      fresh: arr(d.fresh).filter((k) => CVE.test(k?.id) && isoOk(k?.pub)).slice(0, 240).map(freshItem),
     };
   },
   news(d) { d = obj(d); return { security: arr(d.security).map(news).filter((i) => i.t && i.u && i.d), gov: arr(d.gov).map(news).filter((i) => i.t && i.u && i.d) }; },
@@ -74,10 +97,11 @@ const MERGE = {
         if (k.cvss != null && !scores[k.id]) scores[k.id] = { cvss: k.cvss, sev: k.sev };
       }
       const kev = [...have.values()].sort((a, b) => b.added.localeCompare(a.added));
-      const nvd = new Map(c.nvd.map((n) => [n.id, n])); for (const n of v.nvd) nvd.set(n.id, n);
+      const nvd = new Map(c.nvd.map((n) => [n.id, n]));
+      for (const n of [...v.fresh, ...v.nvd]) nvd.set(n.id, mergeCve(nvd.get(n.id), n));
       const week = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
       const stats = { ...c.stats, kevAdded7: Math.max(c.stats.kevAdded7, kev.filter((k) => k.added >= week).length), lastKev: kev[0]?.added || c.stats.lastKev };
-      return { ...c, kev, nvd: [...nvd.values()].sort((a, b) => (b.published || "").localeCompare(a.published || "")), scores, stats };
+      return { ...c, kev, nvd: [...nvd.values()].sort((a, b) => (b.published || "").localeCompare(a.published || "")).slice(0, 600), scores, stats, freshAt: v.fresh.length ? Date.now() : c.freshAt || 0 };
     });
   },
   news(v) { return patch("news", (n) => n && { ...n, security: mergeBy(n.security, v.security), gov: mergeBy(n.gov, v.gov, undefined, 40) }); },
@@ -92,6 +116,8 @@ const state = { at: 0, data: {}, src: {} };
 export const live = (f) => state.data[f];
 export const liveAt = () => state.at;
 export const liveSources = () => state.src;
+/** Seconds since the server last refreshed a source, as of now (null if unknown). */
+export function sourceAge(k) { const s = state.src[k]; return s && s.age !== null ? s.age + Math.round((Date.now() - state.at) / 1000) : null; }
 
 /** Fetch the given feeds once. Resolves true if anything arrived. */
 export async function pull(feeds) {

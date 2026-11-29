@@ -1,6 +1,6 @@
 // Loads the JSON the refresh pipeline writes to /data/, validates it again
 // (defence in depth: the pipeline already validated it), and exposes helpers.
-import { arr, obj, num, str, store, safeHref, emit } from "./core.js";
+import { arr, obj, num, str, store, safeHref, emit, ago } from "./core.js";
 import { FP_DATA } from "./content/legacy.js";
 
 const CVE = /^CVE-\d{4}-\d{4,7}$/;
@@ -157,7 +157,8 @@ export async function refresh() {
 export function cveList(c) {
   if (!c) return snapshotCves();
   const map = new Map();
-  for (const n of c.nvd) map.set(n.id, { ...n, kev: false, date: n.published });
+  // Brand-new CVEs that are only medium or low stay in "Just in" and out of the main list.
+  for (const n of c.nvd) if (!n.fresh || (n.cvss ?? 0) >= 7 || n.exploit) map.set(n.id, { ...n, kev: false, date: n.published });
   for (const k of c.kev) {
     const n = map.get(k.id) || {}; const s = c.scores[k.id] || {};
     map.set(k.id, { ...n, ...k, desc: k.desc || n.desc, kev: true, date: k.added, cvss: n.cvss ?? s.cvss ?? null, sev: n.sev || s.sev || "" });
@@ -176,6 +177,26 @@ function snapshotCves() {
     kev: !!x.kev, sev: x.sev, cvss: null, epss: null, date: "", heat: 50, snapshot: true }));
 }
 export const classics = () => FP_DATA.hof;
+
+/** Group items by product (keeps the original order), so one noisy product doesn't fill a list. */
+export function byProduct(items) {
+  const groups = new Map();
+  for (const x of items) {
+    const k = `${x.vendor || ""}|${x.product || ""}`.toLowerCase(); const key = k === "|" ? x.id : k;
+    if (!groups.has(key)) groups.set(key, { key, items: [] });
+    groups.get(key).items.push(x);
+  }
+  return [...groups.values()];
+}
+/** The first item per product, with how many it stands for. */
+export const oneEach = (items) => byProduct(items).map((g) => ({ ...g.items[0], also: g.items.length - 1 }));
+/** "3 min ago" for an exact time, "today" / "yesterday" / the date for a bare date. */
+export function when(d) {
+  if (!d) return "";
+  if (d.length > 10) return ago(d);
+  const days = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse(d)) / 864e5);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : d;
+}
 
 /** Remember what the user has already seen so "new" badges mean something. */
 export function newSince(key, ids) {

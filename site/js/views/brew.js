@@ -1,7 +1,8 @@
 // Morning brew: a two-minute digest built from today's live data.
 import { $, h, html, put, ext, store, todayKey, pickDay, ago, daysSince, copyText } from "../core.js";
 import { load, cveList, statusLine } from "../data.js";
-import { eventItems, liveStamp } from "../livepanel.js";
+import { eventItems, liveStamp, freshStamp, newestEvent } from "../livepanel.js";
+import { brief } from "../cvebrief.js";
 import { productName, detail } from "../cvecard.js";
 import { bump, earn, xp } from "../state.js";
 import { TERMS, FP_DATA, DETECTIONS } from "../content/legacy.js";
@@ -21,7 +22,7 @@ export async function mount(sec) {
       <p class="r-thanks">Thank you for defending. Please come again.</p>
     </article>
     <div class="stack">
-      <div class="panel livep"><div class="ph"><h3>Happening now</h3><span class="muted small" id="brewNowUpd"></span></div><ol class="evlist" id="brewNow"></ol></div>
+      <div class="panel livep"><div class="ph"><h3>Latest activity</h3><span class="muted small" id="brewNowUpd"></span></div><ol class="evlist" id="brewNow"></ol></div>
       <div class="panel det-today"><div class="ph"><h3>Detection of the day</h3><a class="link" href="#detect">Detection lab</a></div><div id="detBrew"></div></div>
       <div class="panel"><div class="ph"><h3>Copy for team chat</h3></div><p class="muted small">A plain-text version of this brew to paste into Teams or Slack.</p><button class="btn sm" id="brewCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy the brew</button></div>
       <div class="panel"><div class="ph"><h3>Patch deadlines</h3><span class="muted small">CISA KEV due dates</span></div><ol class="due" id="dueList"></ol></div>
@@ -44,17 +45,17 @@ export async function refresh() { await fill(); }
 export function onLive() { return fill(); }
 async function fill() {
   put($("#brewNow"), (() => { const it = eventItems(["ransom", "c2", "sample"], 6); return it.length ? it : [h("li.muted.small", "Waiting for the live feed.")]; })());
-  $("#brewNowUpd").textContent = liveStamp();
+  $("#brewNowUpd").textContent = freshStamp(newestEvent(["ransom", "c2", "sample"]));
   const [c, n, det] = await Promise.all([load("cves"), load("news"), load("detections")]);
   $("#brewStatus").textContent = c?.generated ? `Full refresh ${ago(c.generated)}, ${liveStamp()}. ${statusLine(c)}` : statusLine(c);
   const list = cveList(c);
   const kev = list.filter((x) => x.kev).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const hot = list.filter((x) => !x.kev && (x.cvss || 0) >= 9).sort((a, b) => (b.epss || 0) - (a.epss || 0))[0];
+  const hot = list.filter((x) => !x.kev && (x.cvss || 0) >= 9 && !(kev[0] && x.product && x.product === kev[0].product)).sort((a, b) => (b.epss || 0) - (a.epss || 0) || (b.date || "").localeCompare(a.date || ""))[0];
   const items = [];
   if (kev[0]) items.push(h("li", h("b", `${kev[0].id} is being exploited.`), ` ${productName(kev[0])}${kev[0].vendor ? ` from ${kev[0].vendor}` : ""}. `, kev[0].action || "", " ",
     h("button.linkbtn", { onclick: () => detail(kev[0]) }, "Details")));
   const top = n?.security?.[0]; if (top) items.push(h("li", h("b", "In the news: "), ext(top.u, top.t), h("span.muted", ` (${top.s}, ${ago(top.d)})`)));
-  if (hot) items.push(h("li", h("b", `Watch ${hot.id}.`), ` CVSS ${hot.cvss?.toFixed(1)} in ${productName(hot)}, not yet seen exploited. `, h("button.linkbtn", { onclick: () => detail(hot) }, "Details")));
+  if (hot) items.push(h("li", h("b", `Watch ${hot.id}.`), ` ${brief(hot).gist} Not yet seen exploited. `, h("button.linkbtn", { onclick: () => detail(hot) }, "Details")));
   else if (kev[1]) items.push(h("li", h("b", `Also exploited: ${kev[1].id}`), ` in ${productName(kev[1])}.`));
   put($("#brewItems"), items.length ? items : [h("li", "The live digest appears after the first data refresh. Here's a classic instead: patch your edge devices.")]);
   sidePanels(list, n);

@@ -1,0 +1,28 @@
+name: live-feed
+# Every 5 minutes: push brand-new CVEs from the CVE Program's list to the site's live API, then ask the
+# live API for every feed so each source refreshes on schedule even when nobody has the site open.
+# Nothing is committed, so no Cloudflare builds are used. GitHub sometimes starts scheduled runs a few
+# minutes late when it is busy; the site shows the real age of every list, so a late run never looks fresh.
+on:
+  schedule:
+    - cron: "*/5 * * * *"      # GitHub's shortest schedule
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: live-feed
+  cancel-in-progress: false
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: pipeline
+      - name: Push new CVEs and keep the live API warm
+        env:
+          LIVE_INGEST_SECRET: ${{ secrets.LIVE_INGEST_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: /usr/bin/python3 pipeline/cve_live.py

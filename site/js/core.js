@@ -151,7 +151,7 @@ export function modal(content, { label = "Dialog", wide = false, onClose } = {})
   const key = (e) => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", key);
   document.body.append(wrap); widths(wrap);
-  setTimeout(() => (box.querySelector("button:not(.xbtn),input,textarea,a") || x).focus(), 30);
+  setTimeout(() => (box.querySelector("button:not(.xbtn),input,textarea,a") || x).focus({ preventScroll: true }), 30);   // focus without jumping past the top
   return close;
 }
 export const visible = () => document.visibilityState === "visible";

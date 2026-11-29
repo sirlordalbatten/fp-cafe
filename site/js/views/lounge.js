@@ -1,8 +1,8 @@
 // Lounge: the live dashboard. A world threat map, the numbers that matter, what to patch first,
 // what the internet is scanning, who ransomware gangs are hitting, the arrivals board and the pager.
 import { $, h, html, ext, put, on, RM, ago, store, fmtNum, modal, nextPatchTuesday, daysSince, seedFrom, mulberry32, pick, pickDay, todayKey } from "../core.js";
-import { load, cveList, loaded } from "../data.js";
-import { live, liveAt } from "../live.js";
+import { load, cveList, loaded, oneEach } from "../data.js";
+import { live, liveAt, sourceAge } from "../live.js";
 import { detail, status, productName, isEdge } from "../cvecard.js";
 import { clatter, sfx } from "../audio.js";
 import { profile } from "../state.js";
@@ -33,7 +33,7 @@ export async function mount(sec) {
       <div class="map-wrap" id="mapWrap"><div class="map-tip" id="mapTip" hidden></div></div>
       <aside class="map-side" id="mapSide"></aside>
     </div>
-    <div class="map-feed" id="mapFeedBox" hidden><h4>Live attacks <span class="muted">flows sampled from the last hours of traffic, plus real claims, C2 servers and malware as they appear</span></h4><div class="mf-wrap"><ol id="mapFeed" aria-live="off"></ol></div></div>
+    <div class="map-feed" id="mapFeedBox" hidden><h4>Attack feed <span class="muted">arcs follow the last hours of traffic shares (marked trend); claims, C2 servers and malware rows are real, with their own times</span></h4><div class="mf-wrap"><ol id="mapFeed" aria-live="off"></ol></div></div>
     <div class="map-stats" id="mapStats" hidden></div>
     <div class="map-legend" aria-hidden="true"><span class="lg ddos">Web attack (layer 7)</span><span class="lg l3">Network DDoS (layer 3)</span><span class="lg rw">Ransomware claim</span><span class="lg c2">Botnet C2</span><span class="lg mw">Malware</span></div>
     <p class="map-src" id="mapSrc"></p>
@@ -212,7 +212,7 @@ function life(node, ms) { setTimeout(() => node.remove(), ms); }
 function label(cc, cls, ms) {
   const pt = world.CENTROIDS[cc]; const layer = $("#labelLayer"); if (!pt || !layer) return;
   const txt = cname(cc); const w = txt.length * 8.4; const x = Math.min(world.W - w / 2 - 4, Math.max(w / 2 + 4, pt[0])); const y = pt[1] - 11;
-  for (const n of layer.children) { const bx = +n.getAttribute("x"), by = +n.getAttribute("y"), bw = +n.dataset.w; if (n.dataset.cc === cc) { n.classList.add(cls); return; } if (Math.abs(bx - x) < (bw + w) / 2 + 4 && Math.abs(by - y) < 16) return; }
+  for (const n of layer.children) { const bx = +n.getAttribute("x"), by = +n.getAttribute("y"), bw = +n.dataset.w; if (n.dataset.cc === cc) { n.classList.add(...cls.split(" ")); return; } if (Math.abs(bx - x) < (bw + w) / 2 + 4 && Math.abs(by - y) < 16) return; }
   const t = el("text", { x, y, class: "clabel " + cls, "text-anchor": "middle", "data-cc": cc }); t.dataset.w = w; t.textContent = txt;
   t.style.animationDuration = ms + "ms"; layer.append(t); life(t, ms);
 }
@@ -245,7 +245,8 @@ function feedRow(x, silent) {
   let row;
   if (x.flow) {
     const f = x.flow; lastRow = Date.now();
-    row = h("li.mf-row", h("span.mf-k.k-" + f.kind, T[f.kind].n), h("span.mf-t", hhmm(x.at)),
+    // Arcs are drawn in proportion to Radar's recent traffic shares. They are a trend, not single timed attacks, so no clock time.
+    row = h("li.mf-row", h("span.mf-k.k-" + f.kind, T[f.kind].n), h("span.mf-t.mf-trend", { title: "Share of attack traffic over Cloudflare Radar's last few hours" }, "trend"),
       h("span.mf-p", h("b", cname(f.o)), h("span.mf-arrow", { "aria-hidden": "true" }), h("b", f.o === f.t ? "inside the country" : cname(f.t))), h("span.mf-v", `${f.v}% of traffic`));
   } else {
     const e = x; const when = new Date(e.t);
@@ -344,7 +345,7 @@ function mapStats() {
 function mapSrc() {
   const L = liveMap; const src = [L?.radar || tm?.radar ? `Cloudflare Radar (attacks mitigated by Cloudflare, ${L?.radar ? "last 2 hours" : "last 24 hours"})` : "",
     tm?.daily?.length ? "SANS ISC DShield" : "", rw ? "ransomware.live (leak-site claims; victims never named here)" : "", "abuse.ch"].filter(Boolean);
-  $("#mapSrc").textContent = "Sources: " + src.join(" · ") + (liveAt() ? ` · live, checked ${ago(new Date(liveAt()).toISOString())}` : tm?.generated ? ` · updated ${ago(tm.generated)}` : "");
+  $("#mapSrc").textContent = "Sources: " + src.join(" · ") + (liveAt() ? ` · checked ${ago(new Date(liveAt()).toISOString())}` : tm?.generated ? ` · updated ${ago(tm.generated)}` : "");
 }
 // called by the router when new live data has arrived
 export function onLive(feeds) {
@@ -399,7 +400,7 @@ function tiles() {
 // ---------- panels ----------
 function patchFirst() {
   const score = (c) => (c.ransomware ? 40 : 0) + (isEdge(c) ? 30 : 0) + (c.epss || 0) * 30 + Math.max(0, 30 - (Date.now() - Date.parse(c.date || 0)) / 864e5);
-  const top = cves.filter((c) => c.kev && !c.snapshot).sort((a, b) => score(b) - score(a)).slice(0, 5);
+  const top = oneEach(cves.filter((c) => c.kev && !c.snapshot).sort((a, b) => score(b) - score(a))).slice(0, 5);
   put($("#pfList"), top.length ? top.map((c) => { const [st, cls] = status(c); return h("li", h("button.pf-i", { type: "button", onclick: () => detail(c) },
     h("span.pf-top", h("b", productName(c)), h("span.pill.stp." + cls, st)), h("span.muted.small", c.id + (c.date ? ` · ${ago(c.date + "T12:00:00Z")}` : "")))); })
     : [h("li.muted", "Live data is on its way.")]);
@@ -412,7 +413,8 @@ function barsInto(box, items, cls) {
 function ports() {
   const lp = liveMap?.isc?.ports || []; const p = lp.length ? lp : tm?.ports || [];
   const day = liveMap?.isc?.day ? new Date(liveMap.isc.day + "T12:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
-  $("#portSrc").textContent = !p.length ? "" : lp.length ? `SANS ISC${day ? ", " + day : ""} · live` : "SANS ISC, today";
+  const age = sourceAge("isc");
+  $("#portSrc").textContent = !p.length ? "" : lp.length ? `SANS ISC${day ? ", " + day : ""}${age !== null ? ` · updated ${age < 90 ? "just now" : age < 3600 ? Math.round(age / 60) + " min ago" : Math.round(age / 3600) + " h ago"}` : ""}` : "SANS ISC, daily file";
   if (!p.length) { put($("#ports"), h("li.muted", "Appears after the next data refresh.")); return; }
   barsInto($("#ports"), p.slice(0, 6).map(([port, rec]) => [String(port), rec, PORTS[port] || ""]), "pt");
 }
@@ -437,10 +439,10 @@ function flapSet(el, text, width, delay) {
 }
 function pages() {
   const kev = cves.filter((c) => c.kev).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const crit = cves.filter((c) => !c.kev).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const crit = oneEach(cves.filter((c) => !c.kev).sort((a, b) => (b.date || "").localeCompare(a.date || "")));   // one row per product
   const out = [];
   for (let i = 0; i < Math.min(kev.length, 15); i += 5) out.push({ label: "Newest known-exploited (CISA KEV)", rows: kev.slice(i, i + 5) });
-  if (crit.length) out.push({ label: "New critical CVEs (NVD)", rows: crit.slice(0, 5) });
+  if (crit.length) out.push({ label: "Newest serious CVEs (CVSS 7 and up)", rows: crit.slice(0, 5) });
   return out.length ? out : [{ label: "Snapshot", rows: cves.slice(0, 5) }];
 }
 function board(animate) {

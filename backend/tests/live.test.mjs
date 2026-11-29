@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clean, safeUrl, iso, parseFeed, parseFeeds, serveLive, memoryStore, SOURCES, FEEDS, radarWindow, BUDGET, ingest, cleanIsc } from "../live.mjs";
+import { clean, safeUrl, iso, parseFeed, parseFeeds, serveLive, memoryStore, SOURCES, FEEDS, radarWindow, BUDGET, ingest, cleanIsc, cleanCveNew } from "../live.mjs";
 
 const NOW = Date.UTC(2026, 10, 28, 10, 7, 0);
 
@@ -135,4 +135,42 @@ test("pushed ISC data is cleaned, stored and served without the worker calling S
   const later = await serveLive({ feeds: ["map"], env: {}, store, fx: async () => { throw new Error("offline"); }, now: NOW + 4 * 3600e3 });
   assert.equal(later.feeds.map.isc, null, "older than 3 hours is dropped");
   assert.throws(() => cleanIsc({ infocon: "purple", ports: [] }));
+});
+
+const cveNew = (over = {}) => ({ id: "CVE-2026-138074", pub: "2026-11-28T16:30:21.637Z", upd: "2026-11-28T16:30:21Z", title: "Sponge <b>JWT</b> hard-coded key", desc: "A vulnerability\u2028 was found",
+  vendor: "go-dev-frame", product: "sponge", more: 0, affected: ["1.16.0", "1.16.1"], fixed: [], cwe: [["CWE-321", "Use of Hard-coded Cryptographic Key"], ["javascript:x", "bad"]],
+  cvss: 6.9, sev: "medium", vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N/E:P", exploit: "poc", auto: null, impact: "",
+  refs: [{ u: "https://github.com/go-dev-frame/sponge/issues/153", k: "exploit" }, { u: "javascript:alert(1)", k: "patch" }, { u: "http://plain.example/x", k: "patch" }], cna: "VulDB", ...over });
+
+test("new CVEs from the CVE Program are cleaned field by field", () => {
+  const out = cleanCveNew({ items: [cveNew(), cveNew(), cveNew({ id: "CVE-bad" }), cveNew({ id: "CVE-2026-1000", pub: "never" }),
+    cveNew({ id: "CVE-2026-138075", pub: "2026-11-28T17:00:00Z", vector: "CVSS:3.1/AV:N<script>", sev: "urgent", exploit: "yes", cvss: 99 })] });
+  assert.equal(out.items.length, 2, "duplicates, bad ids and bad dates are dropped");
+  const [newest, x] = out.items;
+  assert.equal(newest.id, "CVE-2026-138075", "newest first");
+  assert.equal(newest.vector, ""); assert.equal(newest.sev, ""); assert.equal(newest.exploit, ""); assert.equal(newest.cvss, null);
+  assert.equal(x.pub, "2026-11-28T16:30:21Z");
+  assert.equal(x.title, "Sponge JWT hard-coded key");
+  assert.ok(!/\u2028/.test(x.desc));
+  assert.deepEqual(x.cwe, [["CWE-321", "Use of Hard-coded Cryptographic Key"]]);
+  assert.deepEqual(x.refs, [{ u: "https://github.com/go-dev-frame/sponge/issues/153", k: "exploit" }]);
+  assert.throws(() => cleanCveNew({ items: "nope" }));
+});
+
+test("pushed CVEs are served in the cves feed, and dropped if the job stops", async () => {
+  const store = memoryStore(new Map());
+  const r = await ingest({ request: req("Bearer " + SECRET, { source: "cvenew", data: { items: [cveNew()] } }), env: { LIVE_INGEST_SECRET: SECRET }, store, now: NOW });
+  assert.deepEqual(r.stored, { items: 1, newest: "2026-11-28T16:30:21Z" }, "the reply is a summary, not the data");
+  const off = async () => { throw new Error("offline"); };
+  const out = await serveLive({ feeds: ["cves"], env: {}, store, fx: off, now: NOW + 60e3 });
+  assert.equal(out.feeds.cves.fresh.length, 1);
+  assert.ok(Number.isInteger(out.pending));
+  const later = await serveLive({ feeds: ["cves"], env: {}, store, fx: off, now: NOW + 3 * 3600e3 });
+  assert.deepEqual(later.feeds.cves.fresh, []);
+});
+
+test("ingest refuses an oversized source body", async () => {
+  const store = memoryStore(new Map());
+  const big = { source: "isc", data: { infocon: "green", ports: [[22, 1]], pad: "x".repeat(5000) } };
+  await assert.rejects(ingest({ request: req("Bearer " + SECRET, big), env: { LIVE_INGEST_SECRET: SECRET }, store }), (e) => e.status === 413);
 });

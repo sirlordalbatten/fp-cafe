@@ -3,6 +3,7 @@
 import { $, h, html, put, ext, ago, store, RM, fmtNum } from "../core.js";
 import { load, cveList } from "../data.js";
 import { liveAt } from "../live.js";
+import { freshStamp } from "../livepanel.js";
 import { detail, status, productName } from "../cvecard.js";
 import { bump, xp } from "../state.js";
 import { sfx } from "../audio.js";
@@ -69,7 +70,7 @@ export async function refresh(light = false) {
   news = n?.ai || []; mcp = n?.mcp || [];
   const list = cveList(c);
   aiCves = list.filter(isAiCve).slice(0, 8);
-  $("#aiUpd").textContent = liveAt() ? `live · checked ${ago(new Date(liveAt()).toISOString())}` : n?.generated ? `refreshed ${ago(n.generated)}` : "";
+  $("#aiUpd").textContent = liveAt() ? freshStamp([news[0]?.d, mcp[0]?.d].filter(Boolean).sort().pop() || "") : n?.generated ? `refreshed ${ago(n.generated)}` : "";
   if (news[0]) store.set("aiSeen", news[0].u);
   if (light) { kpis(); feed(); cvesUI(); mcpUI(); return; }
   // scenarios from live data
