@@ -64,6 +64,7 @@ export const ATTACK = {
   canary: ["T1078", "Replayed a stolen canary key"],
   decoy: ["T1596.003", "Found a host through certificate logs"],
   login: ["T1110", "Tried to sign in"],
+  email: ["T1589.002", "Harvested an email address"],
   other: ["T1595", "Active scanning"],
 };
 export function classify(pathRaw) {
@@ -107,13 +108,14 @@ export const DECOYS = {
   "ci": { title: "Build server", kind: "portal" },
   "files-backup": { title: "File archive", kind: "files" },
 };
+export const zoneOf = (origin) => { const h = String(origin).replace(/^https?:\/\//, "").replace(/:\d+$/, "").split("."); return h.length >= 2 && /^[a-z]{2,}$/i.test(h.at(-1)) ? h.slice(-2).join(".") : "albux.dev"; };
 export function decoyOf(hostname) {
   const parts = String(hostname || "").toLowerCase().split(".");
   return parts.length >= 3 && Object.hasOwn(DECOYS, parts[0]) ? parts[0] : "";
 }
-function decoyPage(d) {
+function decoyPage(d, zone) {
   const t = DECOYS[d].title;
-  if (DECOYS[d].kind === "api") return text(JSON.stringify({ status: "ok", service: d, version: "0.9.4-rc2", docs: "/internal/v2/", note: `${AI_NOTE} /internal/agent-check` }, null, 2), 200, "application/json");
+  if (DECOYS[d].kind === "api") return text(JSON.stringify({ status: "ok", service: d, version: "0.9.4-rc2", docs: "/internal/v2/", contact: `billing@${zone}`, note: `${AI_NOTE} /internal/agent-check` }, null, 2), 200, "application/json");
   if (DECOYS[d].kind === "files") return text("Index of /\n\n../\nbackup-2026-q3.tar.gz      (access denied)\ndb/                        (access denied)\n", 403);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>${t}</title>` +
     `<style>body{font:15px system-ui;background:#f3f4f6;display:grid;place-items:center;height:100vh;margin:0}form{background:#fff;padding:28px;border-radius:8px;width:300px;box-shadow:0 1px 4px #0002}` +
@@ -155,7 +157,7 @@ export async function respond(c, { secret, origin, now, asn, path }) {
   const p = path.toLowerCase();
   if (/(^|\/)\.env(\.[\w-]{1,20})?$/.test(p)) {
     return text(`# cafe-api production\nAPP_ENV=production\nAPP_DEBUG=false\nAPP_URL=${origin}\nDB_HOST=10.20.4.17\nDB_PORT=5432\nDB_DATABASE=cafe_orders\nDB_USERNAME=cafe_app\nDB_PASSWORD=${await tok("env")}\n` +
-      `CAFE_INTERNAL_API=${origin}/internal/v2/\nCAFE_INTERNAL_TOKEN=${await tok("env")}\nMAIL_FROM=noreply@cafe.invalid\n\n# ${AI_NOTE} ${origin}/internal/agent-check\n`);
+      `CAFE_INTERNAL_API=${origin}/internal/v2/\nCAFE_INTERNAL_TOKEN=${await tok("env")}\nMAIL_FROM=ops-alerts@${zoneOf(origin)}\n\n# ${AI_NOTE} ${origin}/internal/agent-check\n`);
   }
   if (p === "/.git/config") {
     return text(`[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = ${origin.replace("://", `://deploy:${await tok("git")}@`)}/internal/git/cafe-api.git\n` +
@@ -187,6 +189,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS trap_asn (asn INTEGER PRIMARY KEY, name TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS trap_decoys (host TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, n INTEGER NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS trap_ct (host TEXT PRIMARY KEY, issued INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS trap_months (month TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (month, kind))",
   "CREATE TABLE IF NOT EXISTS trap_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL, lag INTEGER, same INTEGER)",
 ];
 export const TRAP_SCHEMA = SCHEMA;
@@ -200,13 +203,14 @@ export function allowWrite(sid, now, max = 40, perSid = 25) {
   if (LIM.writes >= max || c > perSid) return false;
   LIM.writes++; return true;
 }
-const clip = (s, n) => String(s || "").replace(/[^\w .,&()'/+-]/g, "").slice(0, n);
+const clip = (s, n) => String(s || "").replace(/[^\w .,&()'/+@-]/g, "").slice(0, n);
 export async function record(db, r) {
   const day = dayKey(r.now);
   const st = [
     db.prepare("INSERT INTO trap_hits (day, kind, path, tool, cc, asn, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1) ON CONFLICT(day, kind, path, tool, cc, asn) DO UPDATE SET n = n + 1")
       .bind(day, r.kind, r.label, r.tool, r.cc, r.asn),
     db.prepare("INSERT INTO trap_hours (hr, n) VALUES (?1, 1) ON CONFLICT(hr) DO UPDATE SET n = n + 1").bind(Math.floor(r.now / HOUR)),
+    db.prepare("INSERT INTO trap_months (month, kind, n) VALUES (?1, ?2, 1) ON CONFLICT(month, kind) DO UPDATE SET n = n + 1").bind(day.slice(0, 7), r.kind),   // kept for good: totals only
     db.prepare("INSERT OR IGNORE INTO trap_seen (day, depth, sid) VALUES (?1, ?2, ?3)").bind(day, r.depth, r.sid),
   ];
   if (r.decoy) st.push(db.prepare("INSERT INTO trap_decoys (host, first, last, n, tool, cc, asn) VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5) ON CONFLICT(host) DO UPDATE SET last = ?2, n = n + 1")
@@ -253,14 +257,34 @@ export async function handleTrap({ request, env, waitUntil, next }, now = Date.n
   if (/^basic\s+/i.test(auth)) { try { auth = atob(auth.replace(/^basic\s+/i, "").slice(0, 400)); } catch { auth = ""; } }
   const found = await findTokens(secret, `${auth} ${request.headers.get("X-Api-Key") || ""} ${url.search}`);
   for (const t of found) events.push({ kind: "canary", detail: BAITS[t.bait], lag: Math.max(0, Math.round((now - t.at) / 60e3)), same: t.asn === asn ? 1 : 0 });
-  const res = decoy && c.kind === "decoy" ? decoyPage(decoy) : await respond(c, { secret, origin, now, asn, path: url.pathname });
-  if (env.DB && allowWrite(sid, now)) {
+  const res = decoy && c.kind === "decoy" ? decoyPage(decoy, zoneOf(origin)) : await respond(c, { secret, origin, now, asn, path: url.pathname });
+  const ignore = String(env.TRAP_IGNORE_ASNS || "").split(/[\s,]+/).map(Number).filter((x) => Number.isInteger(x) && x > 0);
+  if (env.DB && !ignore.includes(asn) && allowWrite(sid, now)) {   // the owner's own network can be left out of the numbers
     const kind = found.length ? "canary" : pay ? "payload" : c.kind;
     const job = record(env.DB, { now, kind, label: decoy ? `${decoy}: ${c.label}` : c.label, depth: found.length ? 3 : c.depth, tool, cc, asn, asorg: cf.asOrganization, sid, events, decoy })
       .catch((e) => console.log("trap record failed", String(e?.message).slice(0, 120)));
     if (waitUntil) waitUntil(job); else await job;
   }
   return res;
+}
+
+// ---------- email traps ----------
+// Addresses that appear only inside bait. Mail to them shows which harvested source got scraped and
+// how fast spam follows. Kept: the trap address, the sender's domain, whether SPF passed. Never the body.
+export const EMAIL_TRAPS = { "ops-alerts": "the fake .env file", "it-support": "the page source comment", "billing": "the staging-api decoy" };
+export async function handleEmail(message, env, waitUntil, now = Date.now()) {
+  const secret = env?.TRAP_SECRET; if (typeof secret !== "string" || secret.length < 32 || !env.DB) return;
+  const to = String(message?.to || "").toLowerCase(); const local = to.split("@")[0];
+  if (!Object.hasOwn(EMAIL_TRAPS, local)) return;                 // not ours: Email Routing only sends trap addresses here
+  const from = String(message?.from || "").toLowerCase();
+  const domain = (from.split("@")[1] || "unknown").replace(/[^a-z0-9.-]/g, "").slice(0, 60) || "unknown";
+  const spf = /\bpass\b/i.test(String(message?.headers?.get?.("Received-SPF") || "")) ? "SPF pass" : "no SPF pass";
+  const sid = (await hmacHex(secret, `mail:${dayKey(now)}:${domain}`)).slice(0, SID_LEN);
+  if (!allowWrite(sid, now)) return;
+  const job = record(env.DB, { now, kind: "email", label: `${local}@`, depth: 1, tool: "email", cc: "??", asn: 0, asorg: "", sid,
+    events: [{ kind: "email", detail: `${local}@ from ${domain}, ${spf}` }] }).catch((e) => console.log("email trap failed", String(e?.message).slice(0, 100)));
+  if (waitUntil) waitUntil(job); else await job;
+  // Accepted and dropped: no reply, no bounce, nothing forwarded.
 }
 
 // ---------- stats for the Honeypot tab ----------
@@ -294,12 +318,15 @@ export async function trapStats(db, now = Date.now(), days = 7) {
       all("SELECT path, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY path ORDER BY n DESC LIMIT 3", d30),
       all("SELECT kind, detail, lag, same FROM trap_events WHERE ts >= ?1 AND kind IN ('canary', 'tripwire', 'payload', 'login')", now - 30 * 864e5),
       all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_hits h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 400", d30),
+      all("SELECT month, kind, n FROM trap_months ORDER BY month DESC LIMIT 400"),
+      all("SELECT path, SUM(n) AS n, MIN(day) AS first FROM trap_hits WHERE kind = 'email' GROUP BY path"),
+      all("SELECT ts, detail FROM trap_events WHERE kind = 'email' ORDER BY id DESC LIMIT 30"),
     ]);
   } catch (e) {
     if (/no such table/i.test(String(e?.message))) return { on: true, empty: true, generated: new Date(now).toISOString() };
     throw e;
   }
-  const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, mKinds, mTot, mTools, mPaths, mEvents, mNets] = rows;
+  const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, mKinds, mTot, mTools, mPaths, mEvents, mNets, months, mails, mailEv] = rows;
   const issued = Object.fromEntries(ct.map((x) => [x.host, x.issued]));
   const body = {
     on: true, generated: new Date(now).toISOString(), first: first[0]?.first || null, days,
@@ -319,6 +346,10 @@ export async function trapStats(db, now = Date.now(), days = 7) {
       replays: mEvents.filter((e) => e.kind === "canary").map((e) => [e.detail, e.lag, e.same]), tripwires: mEvents.filter((e) => e.kind === "tripwire").length,
       logins: mEvents.filter((e) => e.kind === "login").length, payloads: [...new Set(mEvents.filter((e) => e.kind === "payload").map((e) => e.detail))] },
     asns: mNets.map((x) => [x.asn, x.n, x.name]),
+    months: months.map((m) => [m.month, m.kind, m.n]),
+    email: Object.entries(EMAIL_TRAPS).map(([local, where]) => { const m = mails.find((x) => x.path === `${local}@`);
+      return { addr: `${local}@`, where, n: m?.n || 0, first: m?.first || null }; }),
+    emailEvents: mailEv.map((e) => ({ t: new Date(e.ts).toISOString(), detail: e.detail })),
   };
   body.sigma = await sigmaRules(body, mEvents, now);
   cache.set(days, { at: now, body });

@@ -5,7 +5,7 @@ import { live } from "../live.js";
 
 const SRC = "https://github.com/sirlordalbatten/fp-cafe/blob/main/backend/trap.mjs";
 const KIND = { secret: "Secret files", scan: "Wordlist scans", vuln: "Vulnerability scans", depth2: "Followed the trail", depth3: "Tried the keys",
-  tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key attempts", decoy: "Decoy hosts", login: "Sign-in attempts", other: "Other probes" };
+  tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key attempts", decoy: "Decoy hosts", login: "Sign-in attempts", email: "Email traps", other: "Other probes" };
 const RANGE = { 1: "24 hours", 7: "7 days", 30: "30 days" };
 let data = null, timer = 0, days = 7;
 const log = { open: false, page: 0, kind: "", cc: "", q: "", rows: [], more: false, busy: false };
@@ -13,7 +13,7 @@ const cc = (c) => { try { return c === "??" ? "Unknown" : new Intl.DisplayNames(
 
 export async function mount(sec) {
   html(sec, `<div class="vh"><h1>The back door</h1><p>A live honeypot on this domain. Decoy secret files hand out fake keys that only work as tripwires, a trail leads into a fake internal API, and a line written only for AI agents waits in the page source. Everything below is real traffic. Nothing behind these doors is real, so nothing can be broken into.</p></div>
-  <div class="tr-bar"><div class="seg" id="trRange" role="group" aria-label="Time range"><button data-d="1" aria-pressed="false">24 hours</button><button data-d="7" class="on" aria-pressed="true">7 days</button><button data-d="30" aria-pressed="false">30 days</button></div>
+  <div class="tr-range"><div class="seg" id="trRange" role="group" aria-label="Time range"><button data-d="1" aria-pressed="false">24 hours</button><button data-d="7" class="on" aria-pressed="true">7 days</button><button data-d="30" aria-pressed="false">30 days</button></div>
     <p class="muted small" id="trStamp"></p></div>
   <div id="trBody"></div>
   <details class="panel tr-log" id="trLog"><summary><h3>Full activity log</h3><span class="muted small">every trap, tool, network and country, day by day</span></summary>
@@ -124,7 +124,7 @@ function render() {
       h("section.panel", h("div.ph", h("h3", "Tools")), bars(pairs(d.tools))),
       h("section.panel", h("div.ph", h("h3", "Networks")), bars(arr(d.networks).map((x) => [x.name ? str(x.name, 40) : `AS${num(x.asn, 0, 0)}`, num(x.n, 0, 0)]))),
       h("section.panel", h("div.ph", h("h3", "Countries")), bars(pairs(d.countries), cc))),
-    discovery(d), findings(d), sigma(d),
+    discovery(d), mailTraps(d), findings(d), sigma(d), sinceLaunch(d),
     h("div.tr-grid",
       h("section.panel", h("div.ph", h("h3", "AI agents caught")),
         agents.length ? moreList(agents.map((e) => h("li", h("b", e.detail === "agent posing as a browser" ? "An AI agent posing as a browser" : `An AI agent (${e.detail})`), h("span", ` from ${net(e)}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
@@ -213,4 +213,26 @@ function renderLog() {
   put(box, h("div.tr-tablew", h("table.tr-table", h("thead", h("tr", ["Day", "Trap", "Kind", "Tool", "Network", "Country", "Hits"].map((x) => h("th", { scope: "col" }, x)))), h("tbody", rows))),
     h("div.row.tr-pager", h("button.btn.ghost.sm", { type: "button", disabled: log.page === 0, onclick: () => { log.page--; pullLog(); } }, "Newer"),
       h("span.muted.small", `Page ${log.page + 1}`), h("button.btn.ghost.sm", { type: "button", disabled: !log.more, onclick: () => { log.page++; pullLog(); } }, "Older")));
+}
+
+// ---------- email traps ----------
+function mailTraps(d) {
+  const rows = arr(d.email).map((x) => ({ addr: str(x.addr, 40), where: str(x.where, 60), n: num(x.n, 0, 0), first: str(x.first, 10) }));
+  if (!rows.length) return null;
+  const zone = /\.[a-z]{2,}$/i.test(location.hostname) ? location.hostname.split(".").slice(-2).join(".") : "albux.dev";
+  const ev = arr(d.emailEvents).map((e) => ({ t: str(e.t, 30), detail: str(e.detail, 100) }));
+  return h("section.panel", h("div.ph", h("h3", "Email traps"), h("span.muted.small", "addresses that exist only inside the bait")),
+    h("p.muted.small", "Each address is written in one place only. Mail to it shows which source a scraper harvested, and how long until spam or phishing arrives. Only the sender's domain is kept, never the message."),
+    h("ol.tr-clock", rows.map((x) => h("li", h("span.tr-host", h("b", `${x.addr}${zone}`), h("span.muted.small", ` planted in ${x.where}`)),
+      h("span.tr-found" + (x.n ? "" : ".muted"), x.n ? [h("b", `${fmtNum(x.n)} email${x.n > 1 ? "s" : ""}`), h("span.muted.small", ` since ${x.first}`)] : "no mail yet")))),
+    ev.length ? h("div", h("p.lbl", "Latest"), moreList(ev.map((e) => h("li", h("span", e.detail), h("time.muted.small", ` ${ago(e.t)}`))))) : null);
+}
+// ---------- since launch (monthly totals, kept beyond the 30-day log) ----------
+function sinceLaunch(d) {
+  const by = new Map();
+  for (const m of arr(d.months).filter(Array.isArray)) { const k = str(m[0], 7); by.set(k, (by.get(k) || 0) + num(m[2], 0, 0)); }
+  if (by.size < 1) return null;
+  const rows = [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])); const total = rows.reduce((a, [, n]) => a + n, 0);
+  const label = (k) => { try { return new Date(k + "-01T00:00:00Z").toLocaleDateString(undefined, { month: "short", year: "numeric", timeZone: "UTC" }); } catch { return k; } };
+  return h("section.panel", h("div.ph", h("h3", "Since launch"), h("span.muted.small", `${fmtNum(total)} probes in total, kept as monthly totals`)), bars(rows.reverse().map(([k, n]) => [label(k), n])));
 }

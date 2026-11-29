@@ -916,7 +916,7 @@ p.cert-by{margin:0 0 4px}
 .tr-sig summary{cursor:pointer}
 .tr-yaml{white-space:pre;overflow:auto;max-height:340px;font-size:12.5px;background:#08101F;border-radius:8px;padding:10px;margin:8px 0}
 /* v6.9: honeypot history */
-.tr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 12px}.tr-bar p{margin:0}
+.tr-range{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 12px}.tr-range p{margin:0}
 .tr-more{margin-top:8px;font-size:13px}
 .tr-log summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;list-style:none}
 .tr-log summary::-webkit-details-marker{display:none}

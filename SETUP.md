@@ -115,6 +115,18 @@ Five hosts that are linked from nowhere: `vpn-test`, `grafana`, `staging-api`, `
 
 The clock reads certificate times from Cert Spotter's public API at most every 30 minutes. Set the Pages variable `DECOY_ZONE` only if your domain isn't `albux.dev`.
 
+### Email: hello@albux.dev and the email traps
+1. **albux.dev → Email → Email Routing → Get started.** Cloudflare adds MX records and its own SPF record. You only have one SPF record allowed, so first delete the old TXT record `v=spf1 -all` under **DNS → Records**, then let the wizard add its record. Keep the `_dmarc` record.
+2. **Destination addresses → Add** your Gmail, then click the link in the verification email.
+3. **Routing rules → Create address**:
+   * `hello` → **Send to an email** → your Gmail.
+   * `ops-alerts`, `it-support` and `billing` → **Send to a Worker** → `albux-decoys`. These are the traps: each address is written in one place only (the fake `.env`, the page source comment, the staging-api decoy), so mail to it shows which source was scraped.
+4. Leave **Catch-all** off: mail to any other address is dropped.
+5. Don't send test mail to the trap addresses yourself; it would count as a catch.
+
+### Leave your own network out of the numbers
+Find your network's AS number in the Honeypot tab's **Full activity log** (search for your provider's name, for example SingNet). Then add a **Pages variable** (not a secret) `TRAP_IGNORE_ASNS` with that number, and the same on the `albux-decoys` Worker. Several numbers are separated by commas. Your visits still get the decoy pages; they just aren't counted. Anyone else on the same provider isn't counted either, so add only your home or mobile provider.
+
 ## 5. Branch protection with data commits
 The data job pushes to `main`. The `protect-main` ruleset (restrict deletions, block force pushes) allows that. If you later turn on **Require a pull request** or **Require status checks**, add **GitHub Actions** to the ruleset's bypass list, or the refresh will stop.
 

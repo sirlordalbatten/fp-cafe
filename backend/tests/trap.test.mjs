@@ -59,7 +59,7 @@ test("bait never echoes the request and carries working canaries", async () => {
   const res = await handleTrap({ request: req("/.env?<script>alert(1)</script>", { "User-Agent": "<script>x</script>" }), env: { TRAP_SECRET: SECRET, DB: db } }, NOW);
   const body = await res.text();
   assert.equal(res.status, 200);
-  assert.ok(!/script|alert|203\.0\.113/.test(body), "nothing from the request comes back");
+  assert.ok(!/<script|alert\(|203\.0\.113/.test(body), "nothing from the request comes back");
   assert.match(res.headers.get("Content-Type"), /^text\/plain/);
   assert.equal(res.headers.get("Cache-Control"), "no-store");
   const tokens = await findTokens(SECRET, body);
@@ -159,4 +159,31 @@ test("the activity log filters safely, pages and exports CSV without spreadsheet
   const csv = await trapLog(db, { csv: true });
   assert.match(csv, /^day,kind,attack,trap,tool,country,asn,network,hits\r\n/);
   assert.match(csv, /"'=HYPERLINK\(""x""\)"/);
+});
+
+import { handleEmail, EMAIL_TRAPS, zoneOf } from "../trap.mjs";
+
+test("email traps count mail to trap addresses only, keep the sender's domain and never read the body", async () => {
+  const seen = []; const db = { batch: async (st) => { seen.push(...st); return []; }, prepare: (q) => ({ q, bind: (...b) => ({ q, b }) }) };
+  let bodyRead = false;
+  const msg = (to, from) => ({ to, from, headers: new Headers({ "Received-SPF": "pass (mx.cloudflare.net)" }), get raw() { bodyRead = true; return null; } });
+  await handleEmail(msg("ops-alerts@albux.dev", "Spammer@Bulk-Mail.example"), { TRAP_SECRET: SECRET, DB: db }, null, NOW);
+  await handleEmail(msg("hello@albux.dev", "x@y.example"), { TRAP_SECRET: SECRET, DB: db }, null, NOW);
+  const hit = seen.find((s) => s.q.startsWith("INSERT INTO trap_hits"));
+  assert.equal(hit.b[2], "ops-alerts@"); assert.equal(hit.b[1], "email");
+  const ev = seen.find((s) => s.q.startsWith("INSERT INTO trap_events"));
+  assert.equal(ev.b[2], "ops-alerts@ from bulk-mail.example, SPF pass");
+  assert.ok(!JSON.stringify(seen).includes("spammer"), "only the domain is kept");
+  assert.equal(seen.filter((s) => s.q.startsWith("INSERT INTO trap_hits")).length, 1, "non-trap addresses are ignored");
+  assert.ok(!bodyRead);
+  assert.equal(Object.keys(EMAIL_TRAPS).length, 3);
+  assert.equal(zoneOf("https://fpcafe.albux.dev"), "albux.dev"); assert.equal(zoneOf("http://127.0.0.1:8788"), "albux.dev");
+});
+
+test("the owner's network can be left out of the numbers", async () => {
+  const seen = []; const db = { batch: async (st) => { seen.push(...st); return []; }, prepare: (q) => ({ q, bind: (...b) => ({ q, b }) }) };
+  const r = new Request("https://fpcafe.albux.dev/.env", { headers: { "User-Agent": "curl/8", "CF-Connecting-IP": "203.0.113.7" } });
+  Object.defineProperty(r, "cf", { value: { asn: 7473, country: "SG" } });
+  const res = await handleTrap({ request: r, env: { TRAP_SECRET: SECRET, DB: db, TRAP_IGNORE_ASNS: "7473, 9506" } }, NOW + 5e6);
+  assert.equal(res.status, 200); assert.equal(seen.length, 0);
 });

@@ -32,16 +32,18 @@ function person(kind, seed) {
   const eyes = () => el("g", { fill: "#0B1124" }, [el("circle", { cx: 14, cy: 12.8, r: .75 }), el("circle", { cx: 18, cy: 12.8, r: .75 })]);
   const beard = (full) => el("path", { d: full ? "M10.8 13.6C11 18.8 13.4 19.6 16 19.6S21 18.8 21.2 13.6C20.2 16 18.6 16.6 16 16.6S11.8 16 10.8 13.6Z" : "M11.6 15.2C12.4 18.4 14 19 16 19S19.6 18.4 20.4 15.2C19.2 16.6 17.8 17 16 17S12.8 16.6 11.6 15.2Z", fill: hc, opacity: full ? "1" : ".55" });
   if (kind === "hunter") {
-    // Four looks, so the hunt team isn't one person cloned: hood, beanie and beard, cap and stubble, short hair with glasses and beard.
+    // No headwear. Four looks so the hunt team isn't one person cloned: short hair with glasses and stubble,
+    // short hair with a full beard, buzz cut with glasses, swept hair clean-shaven. Dark jacket with a collar.
     const coat = SHIRT_HUNT[r(3) % SHIRT_HUNT.length]; const look = r(5) % 4;
-    if (look === 0) kids.push(el("path", { d: "M8.6 16C8 5.6 24 5.6 23.4 16L24 22H8Z", fill: coat }));
     kids.push(el("path", { d: "M5.5 32C5.5 24.5 10 21.2 16 21.2S26.5 24.5 26.5 32Z", fill: coat }));
+    kids.push(el("path", { d: "M12.4 21.8L16 26.5L19.6 21.8L18 21.3L16 23.8L14 21.3Z", fill: "#D9DEEA", opacity: ".85" }));        // shirt collar
+    kids.push(el("path", { d: "M11.2 22.4L14.6 27.6M20.8 22.4L17.4 27.6", stroke: "#0B1124", "stroke-width": .8, opacity: ".45" })); // jacket lapels
     kids.push(el("rect", { x: 14, y: 17, width: 4, height: 5, fill: skin }));
     kids.push(el("ellipse", { cx: 16, cy: 12.6, rx: 5.4, ry: 6, fill: skin }));
-    if (look === 0) { kids.push(...hair(3, hc), glasses()); }
-    if (look === 1) { kids.push(beard(true), eyes(), el("path", { d: "M10 11.6C10 5.2 22 5.2 22 11.6Z", fill: "#2E3A63" }), el("rect", { x: 9.6, y: 10.2, width: 12.8, height: 2.4, rx: 1, fill: "#46578C" })); }
-    if (look === 2) { kids.push(beard(false), eyes(), el("path", { d: "M10.2 11C10.4 5.8 21.6 5.8 21.8 11Z", fill: "#3D3550" }), el("path", { d: "M8 10.4H11.6V12H8.6A.8.8 0 0 1 8 10.4Z", fill: "#3D3550" })); }
-    if (look === 3) { kids.push(...hair(0, hc), beard(true), glasses()); }
+    if (look === 0) kids.push(...hair(0, hc), beard(false), glasses());
+    if (look === 1) kids.push(...hair(0, hc), beard(true), eyes());
+    if (look === 2) kids.push(...hair(3, hc), beard(false), glasses());
+    if (look === 3) kids.push(...hair(4, hc), eyes());
     kids.push(el("path", { d: "M14.6 16.4h2.8", stroke: "#0B1124", "stroke-width": .9, "stroke-linecap": "round", opacity: ".5" }));
   } else {
     const shirt = SHIRT_L1[r(3) % SHIRT_L1.length];
