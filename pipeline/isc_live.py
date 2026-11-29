@@ -7,7 +7,7 @@ GitHub's servers can, so this job fetches ISC (once an hour, the rate SANS asks 
 
 Environment:
   LIVE_INGEST_SECRET  required, the same value as the Cloudflare secret (32+ characters)
-  SITE_URL            optional, defaults to https://fp-cafe.pages.dev
+  SITE_URL            optional, defaults to https://fpcafe.albux.dev
 """
 import json
 import os
@@ -50,7 +50,7 @@ def collect() -> dict:
 
 def main() -> int:
     secret = os.environ.get("LIVE_INGEST_SECRET", "")
-    site = os.environ.get("SITE_URL", "").strip().rstrip("/") or "https://fp-cafe.pages.dev"
+    site = os.environ.get("SITE_URL", "").strip().rstrip("/") or "https://fpcafe.albux.dev"
     if len(secret) < 32:
         print("LIVE_INGEST_SECRET is not set (needs 32+ characters). Skipping.")
         return 0

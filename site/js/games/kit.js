@@ -82,7 +82,7 @@ export async function play(area, game, { daily = false, onDone, onStart } = {}) 
       h("p", best ? "New personal best." : `Your best: ${num(bests()[daily ? `${game.id}:${todayKey()}` : game.id], 0).toLocaleString()}`), status,
       h("div.row.center",
         h("button.btn.primary", { onclick: () => play(area, game, { daily, onDone, onStart }) }, "Play again"),
-        h("button.btn", { onclick: () => copyText(`FP Café · ${game.label}${daily ? " (daily)" : ` (${D.label})`}: ${final.toLocaleString()} points. Beat that: https://fp-cafe.pages.dev/#arcade`, "Score copied") }, "Share score"),
+        h("button.btn", { onclick: () => copyText(`FP Café · ${game.label}${daily ? " (daily)" : ` (${D.label})`}: ${final.toLocaleString()} points. Beat that: https://fpcafe.albux.dev/#arcade`, "Score copied") }, "Share score"),
         h("button.btn.ghost", { onclick: () => onDone && onDone() }, "Back")),
       boardBox));
     const p = profile(); const tok = await run;

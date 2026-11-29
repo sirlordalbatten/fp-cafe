@@ -96,7 +96,7 @@ class CveLive(unittest.TestCase):
                 mock.patch.object(C, "keep_warm") as warm, mock.patch.object(C, "fetch_delta") as delta:
             self.assertEqual(C.main(), 0)
         delta.assert_not_called()
-        warm.assert_called_once_with("https://fp-cafe.pages.dev")
+        warm.assert_called_once_with("https://fpcafe.albux.dev")
 
 
 if __name__ == "__main__":

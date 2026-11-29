@@ -15,7 +15,7 @@ Each run:
 
 Environment:
   LIVE_INGEST_SECRET  required for step 4, the same value as the Cloudflare secret (32+ characters)
-  SITE_URL            optional, defaults to https://fp-cafe.pages.dev
+  SITE_URL            optional, defaults to https://fpcafe.albux.dev
 """
 import concurrent.futures as cf
 import datetime as dt
@@ -280,7 +280,7 @@ def keep_warm(site: str) -> None:
 
 def main() -> int:
     secret = os.environ.get("LIVE_INGEST_SECRET", "")
-    site = os.environ.get("SITE_URL", "").strip().rstrip("/") or "https://fp-cafe.pages.dev"
+    site = os.environ.get("SITE_URL", "").strip().rstrip("/") or "https://fpcafe.albux.dev"
     if not site.startswith("https://"):
         raise SystemExit("SITE_URL must start with https://")
     if len(secret) >= 32:

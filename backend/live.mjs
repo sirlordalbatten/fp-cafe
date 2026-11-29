@@ -67,7 +67,7 @@ export function makeFetcher(fetchImpl = fetch) {
   const go = async (url, { headers = {}, method = "GET", body, as = "json", timeout = 12000 } = {}) => {
     const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), timeout);
     try {
-      const r = await fetchImpl(url, { method, body, headers: { "User-Agent": "fp-cafe-live/1.0 (+https://fp-cafe.pages.dev)", Accept: as === "json" ? "application/json" : "*/*", ...headers }, redirect: "follow", signal: ctl.signal });
+      const r = await fetchImpl(url, { method, body, headers: { "User-Agent": "fp-cafe-live/1.0 (+https://fpcafe.albux.dev)", Accept: as === "json" ? "application/json" : "*/*", ...headers }, redirect: "follow", signal: ctl.signal });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const len = +(r.headers?.get?.("content-length") || 0); if (len > MAX_BODY) throw new Error("too big");
       const text = await r.text(); if (text.length > MAX_BODY) throw new Error("too big");

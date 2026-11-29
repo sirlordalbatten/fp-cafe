@@ -2,7 +2,7 @@
 
 **A break room for SOC analysts.** Live CVEs, malware families, fresh detections, AI-security news, games you can play against your team, and a shift buddy that keeps you sane. Everything refreshes on its own, and nothing gets typed in by hand.
 
-> Live: https://fp-cafe.pages.dev
+> Live: https://fpcafe.albux.dev
 
 ## What's inside
 | Section | What it does | Freshness |
@@ -17,6 +17,7 @@
 | **Under attack** | First-response playbooks for 13 incident types (ransomware, BEC, phishing click, account takeover, malware, DDoS, data breach, hacked server, leaked keys, supplier compromise, insider, lost device, extortion): steps for the first 15 minutes, first hour and next 24 hours, what not to do, evidence to keep, an incident clock, timestamped notes, a call tree and a report you can copy or download. Live CISA and NCSC UK advisories, active ransomware gangs and exploited CVEs, plus national CERT, police and regulator contacts for 19 countries with weekly link checks | live (minutes) / weekly |
 | **Toolbox** | Log parser (Windows event XML and Sysmon, CloudTrail, Entra, Okta, ECS JSON, syslog and auth.log, Apache/Nginx, CEF/LEEF, key=value firewalls, CSV, Zeek: normalised fields, top values, what stands out, CSV/JSON export), hunt query builder (IOCs to KQL, SPL, Elastic and SecOps UDM), file and hash check (MD5, SHA-1, SHA-256, SHA-512, verify a download against the published hash, real file type from magic bytes, entropy, strings and IOCs), PowerShell decoder (encoded, nested and compressed), User-Agent inspector, Windows event ID and port references, lookup with TI pivots, SafeLinks/Proofpoint unwrapper, IOC extractor, email header analyser, URL parser, lookalike/punycode checker, decode, defang, time, JWT, CIDR, hash ID. All in the browser | |
 | **SOC playbook** | 16 practices from well-run SOCs (Palantir ADS, MITRE 11 Strategies, NCSC, Google SRE and ASO, PEAK, CISA, NIST 800-61r3, GitLab), each with its source and a first-week version; a self-check; a **Surface audit** (where an attacker would look first, and a keep/narrow/remove review of what you expose, inspired by Florian Roth's defensive minimalism); and a live feed from SOC team blogs | every 3 h |
+| **Honeypot** | "The back door": a live, low-interaction honeypot on the site's own domain. Decoy `.env`, Git, cloud-credential and source-map files hand out signed canary keys that record which bait they came from, when and from which network, so a replay shows harvest-to-use time without storing anything at harvest. A breadcrumb trail into a fake internal API measures how deep each visitor goes, and a line written only for AI agents catches language-model agents that act on page content. Shown with MITRE ATT&CK labels, tools, networks, countries and hourly activity | live (1 minute) |
 | **Phish sim** | Awareness campaign planner: briefs with a realistic sample message (email, text, chat, poster or call script, made-up organisation, numbered red flags you can reveal), ethics rules, ethics rules, a year of themes, this week's real lures from the news, and a results calculator focused on report rate | |
 | **Arcade** | Five games (Swipe the phish, Alert rush, Contain the worm, Needle in the logs, Firewall frenzy) with a daily challenge | |
 | **Leaderboards** | Global, team and daily boards, updated live, with server-side anti-cheat | live |
@@ -73,6 +74,12 @@ The brief was "fully secured", so the design starts from **as little as possible
 - Ransomware victim names, domains and descriptions are never read out of the upstream data. Only group, country, sector and time are kept.
 - Each request refreshes at most a few stale sources, failures back off for 5 minutes and keep the last good data, and API keys live only in Cloudflare secrets. Unit tests in `backend/tests/live.test.mjs`.
 - `POST /api/ingest` is off (404) until `LIVE_INGEST_SECRET` is set, checks the bearer token in constant time before reading the body, caps the body per source (4 KB for ISC, 240 KB for new CVEs), and cleans every field again. The pushing jobs build record URLs from the CVE ID themselves instead of trusting links in the data.
+
+**Honeypot** (`backend/trap.mjs`, `functions/[[path]].js`, `site/_routes.json`)
+- `_routes.json` sends only `/api/*` and the decoy paths to code; every other path is a static file. The decoys return fixed text, never echo, run, store or forward anything from the request, and have nothing real behind them.
+- Canary keys are HMAC-signed with `TRAP_SECRET` and use a made-up `fpck_` format, so they can't be mistaken for, or reported as, a real provider's keys. Forged or altered keys are ignored.
+- Kept per hit: trap label, attack-category label, tool label from the User-Agent, country, network (ASN and name) and a visitor ID (HMAC of IP and day) that rotates daily. No IP addresses. Rows are deleted after 30 days, writes are capped per isolate, and the tables create themselves on the first catch.
+- Off (plain 404s) until `TRAP_SECRET` is set.
 
 **Leaderboard API** (`backend/core.mjs`)
 - No accounts, cookies or emails. Players opt in with a callsign. Team codes are stored as HMACs, and IP addresses only as salted hashes that rotate daily, used for rate limiting.

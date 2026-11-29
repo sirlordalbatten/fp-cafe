@@ -18,3 +18,10 @@ CREATE TABLE IF NOT EXISTS used_runs (nonce TEXT PRIMARY KEY, at INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS rl (k TEXT PRIMARY KEY, win INTEGER NOT NULL, n INTEGER NOT NULL);
 -- Cache for /api/live (public threat feeds, refreshed every few minutes). Holds no user data.
 CREATE TABLE IF NOT EXISTS live_cache (k TEXT PRIMARY KEY, ts INTEGER NOT NULL, ok INTEGER NOT NULL, body TEXT NOT NULL);
+-- Honeypot (backend/trap.mjs). Created automatically on the first catch; listed here for reference.
+-- Holds counts, labels, country, network and a daily-rotating pseudonymous ID. No IP addresses.
+CREATE TABLE IF NOT EXISTS trap_hits (day TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind, path, tool, cc, asn));
+CREATE TABLE IF NOT EXISTS trap_hours (hr INTEGER PRIMARY KEY, n INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS trap_seen (day TEXT NOT NULL, depth INTEGER NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (day, depth, sid));
+CREATE TABLE IF NOT EXISTS trap_asn (asn INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS trap_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL, lag INTEGER, same INTEGER);

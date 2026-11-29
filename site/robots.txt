@@ -1,0 +1,6 @@
+# FP Café, a break room for SOC analysts.
+User-agent: *
+Disallow: /internal/
+Disallow: /old-admin/
+Disallow: /backup/
+Allow: /

@@ -155,7 +155,7 @@ function share() {
   if (!st.done) { toast("Finish today's word first."); return; }
   const w = word()[0];
   const grid = st.guesses.map((g) => score(g, w).map((r) => ({ g: "█", y: "▒", x: "░" }[r])).join("")).join("\n");
-  copyText(`SOCdle #${dayNum()} ${st.won ? st.guesses.length : "X"}/6\n${grid}\nfp-cafe.pages.dev/#socdle`, "Result copied. Paste it in team chat.");
+  copyText(`SOCdle #${dayNum()} ${st.won ? st.guesses.length : "X"}/6\n${grid}\nfpcafe.albux.dev/#socdle`, "Result copied. Paste it in team chat.");
 }
 
 // ---------- bonus: decode of the day ----------

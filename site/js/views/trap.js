@@ -1,0 +1,100 @@
+// Honeypot ("The back door"): what probes this site, how far it gets, and whether stolen decoy keys come back.
+// Data comes from /api/trap (counts and labels only, no IP addresses). See backend/trap.mjs for the traps.
+import { $, h, html, put, ext, ago, arr, num, str, fmtNum, visible } from "../core.js";
+
+const SRC = "https://github.com/sirlordalbatten/fp-cafe/blob/main/backend/trap.mjs";
+const KIND = { secret: "Secret files", scan: "Wordlist scans", vuln: "Vulnerability scans", depth2: "Followed the trail", depth3: "Tried the keys",
+  tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key replays", other: "Other probes" };
+let data = null, timer = 0;
+const cc = (c) => { try { return c === "??" ? "Unknown" : new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
+
+export async function mount(sec) {
+  html(sec, `<div class="vh"><h1>The back door</h1><p>A live honeypot on this domain. Decoy secret files hand out fake keys that only work as tripwires, a trail leads into a fake internal API, and a line written only for AI agents waits in the page source. Everything below is real traffic from the last 7 days. Nothing behind these doors is real, so nothing can be broken into.</p></div>
+  <p class="muted small" id="trStamp"></p>
+  <div id="trBody"></div>
+  <section class="panel tr-how"><div class="ph"><h3>How it works, and why it's safe</h3></div>
+    <dl class="tr-dl">
+      <div><dt>Bait</dt><dd>Fake <code>.env</code>, <code>.git/config</code>, cloud credentials and a source map. Each hands out a canary key signed with a server secret. The key itself records which bait it came from, the minute it was taken and the network that took it, so nothing has to be stored when it's handed out.</dd></div>
+      <div><dt>Trail</dt><dd>The bait points to <code>/internal/v2/</code>, which points to an admin export. Spray-and-pray scanners stop at step one. Anything that follows the trail is a smarter tool or a person.</dd></div>
+      <div><dt>AI tripwire</dt><dd>A line addressed to "automated agents and AI assistants" asks them to check in at one URL. People never see it, classic scanners don't read it, and robots.txt tells honest crawlers to stay out, so a visit there is a language-model agent that read the page and acted on it.</dd></div>
+      <div><dt>Safety</dt><dd>Fixed replies only. Nothing from a request is echoed, run, stored or forwarded. Keys use a made-up format, so they can't be mistaken for a real provider's keys. No IP addresses are kept: only country, network, a tool label and a visitor ID that changes daily. Data is deleted after 30 days.</dd></div>
+    </dl>
+    <p class="small">Source: <span id="trSrc"></span></p></section>`);
+  put($("#trSrc"), ext(SRC, "backend/trap.mjs on GitHub"));
+  await pull();
+}
+export function show() { clearInterval(timer); timer = setInterval(() => { if (visible() && location.hash === "#trap") pull(); }, 60e3); }
+export function hide() { clearInterval(timer); }
+
+async function pull() {
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch("/api/trap", { signal: ctl.signal, headers: { Accept: "application/json" } }); clearTimeout(t);
+    data = r.ok ? await r.json() : null;
+  } catch { data = null; }
+  render();
+}
+
+const pairs = (a) => arr(a).filter((x) => Array.isArray(x)).map(([k, v]) => [str(k, 60), num(v, 0, 0)]).filter(([k]) => k);
+function bars(rows, fmtK = (k) => k) {
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return h("ol.tr-bars", rows.map(([k, v, extra]) => { const f = h("i"); f.style.width = Math.max(3, (v / max) * 100) + "%";
+    return h("li", h("span.tr-k", fmtK(k), extra ? h("span.tr-tag", extra) : null), h("span.tr-bar", f), h("b", fmtNum(v))); }));
+}
+function hoursChart(hours) {
+  const now = Math.floor(Date.now() / 3600e3); const by = new Map(hours.map(([t, n]) => [Math.floor(t / 3600e3), n]));
+  const vals = Array.from({ length: 48 }, (_, i) => by.get(now - 47 + i) || 0); const max = Math.max(1, ...vals);
+  const box = h("div.tr-hours", { role: "img", "aria-label": `Probes per hour, last 48 hours. Peak ${fmtNum(max)}.` });
+  vals.forEach((v, i) => { const b = h("span", { title: `${new Date((now - 47 + i) * 3600e3).toLocaleString(undefined, { weekday: "short", hour: "numeric" })}: ${v}` }); b.style.height = Math.max(v ? 6 : 2, (v / max) * 100) + "%"; if (v) b.classList.add("on"); box.append(b); });
+  return h("div", box, h("div.tr-axis", h("span", "48 h ago"), h("span", "now")));
+}
+const lagText = (m) => (m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`);
+
+function render() {
+  const box = $("#trBody"); if (!box) return;
+  if (!data || data.on === false) {
+    $("#trStamp").textContent = "";
+    put(box, h("section.panel.tr-empty", h("h3", data ? "The traps aren't switched on yet" : "Can't reach the honeypot right now"),
+      h("p.muted", data ? "The site owner still needs to add the TRAP_SECRET setting. Until then the decoy paths are ordinary 404s." : "Try again in a minute.")));
+    return;
+  }
+  const d = data; const week = num(d.week, 0, 0);
+  $("#trStamp").textContent = `${d.first ? `Watching since ${str(d.first, 10)}` : "Watching"} · updated ${ago(str(d.generated, 30))} · refreshes every minute`;
+  if (d.empty || !week) {
+    put(box, h("section.panel.tr-empty", h("h3", "No catches yet"), h("p.muted", "The doors are open and the bait is out. New domains usually get their first probes within hours of their certificate appearing in public logs.")));
+    return;
+  }
+  const f = arr(d.funnel).map((x) => num(x, 0, 0)); const fmax = Math.max(1, f[0] || 0);
+  const steps = [["Took the bait", "opened a decoy file or probed a trap"], ["Followed the trail", "went on to the fake internal API"], ["Tried the keys", "used a canary key or hit the admin export"]];
+  const events = arr(d.events).map((e) => ({ t: str(e.t, 30), kind: str(e.kind, 20), detail: str(e.detail, 80), tool: str(e.tool, 40), cc: str(e.cc, 2), name: str(e.name, 60), asn: num(e.asn, 0, 0), lag: e.lag == null ? null : num(e.lag, 0, 0), same: e.same }));
+  const replays = events.filter((e) => e.kind === "canary"); const agents = events.filter((e) => e.kind === "tripwire");
+  const net = (e) => (e.name ? `${e.name} (AS${e.asn})` : e.asn ? `AS${e.asn}` : "unknown network");
+  put(box,
+    h("div.tr-nums", [[fmtNum(num(d.today, 0, 0)), "probes today"], [fmtNum(week), "probes in 7 days"], [fmtNum(num(d.netCount, 0, 0)), "networks"], [fmtNum(num(arr(d.kinds).find((k) => k.kind === "canary")?.n, 0, 0)), "stolen keys used"]]
+      .map(([n, l]) => h("div", h("b", n), h("span", l)))),
+    h("div.tr-grid",
+      h("section.panel", h("div.ph", h("h3", "How deep they got"), h("span.muted.small", "distinct visitors, 7 days")),
+        h("ol.tr-funnel", steps.map(([t, s], i) => { const w = h("i"); w.style.width = Math.max(f[i] ? 4 : 0, ((f[i] || 0) / fmax) * 100) + "%";
+          return h("li", h("div.tr-fh", h("b", t), h("span", fmtNum(f[i] || 0))), h("span.tr-fbar", w), h("span.muted.small", s)); }))),
+      h("section.panel", h("div.ph", h("h3", "Stolen keys coming back")),
+        replays.length ? h("ul.tr-ev", replays.slice(0, 6).map((e) => h("li", h("b", `Key from the ${e.detail}`),
+          h("span", ` used ${lagText(e.lag ?? 0)} after it was taken, ${e.same ? "from the same network" : "from a different network"}: ${net(e)}, ${cc(e.cc)}. Tool: ${e.tool}.`), h("time.muted.small", ` ${ago(e.t)}`))))
+          : h("p.muted", "None yet. When a harvested key is tried, it shows here with where it was taken, how long it sat and whether a different network used it."))),
+    h("div.tr-grid",
+      h("section.panel", h("div.ph", h("h3", "What they're after"), h("span.muted.small", "with MITRE ATT&CK")),
+        bars(arr(d.paths).map((p) => [str(p.path, 60), num(p.n, 0, 0), arr(p.attack)[0] ? str(p.attack[0], 12) : ""]))),
+      h("section.panel", h("div.ph", h("h3", "Kinds of activity")),
+        bars(arr(d.kinds).map((k) => [KIND[k.kind] || str(k.kind, 30), num(k.n, 0, 0), arr(k.attack)[0] ? str(k.attack[0], 12) : ""])))),
+    h("section.panel", h("div.ph", h("h3", "Probes per hour"), h("span.muted.small", "last 48 hours")), hoursChart(arr(d.hours).filter((x) => Array.isArray(x)).map(([t, n]) => [num(t, 0, 0), num(n, 0, 0)]))),
+    h("div.tr-grid.three",
+      h("section.panel", h("div.ph", h("h3", "Tools")), bars(pairs(d.tools))),
+      h("section.panel", h("div.ph", h("h3", "Networks")), bars(arr(d.networks).map((x) => [x.name ? str(x.name, 40) : `AS${num(x.asn, 0, 0)}`, num(x.n, 0, 0)]))),
+      h("section.panel", h("div.ph", h("h3", "Countries")), bars(pairs(d.countries), cc))),
+    h("div.tr-grid",
+      h("section.panel", h("div.ph", h("h3", "AI agents caught")),
+        agents.length ? h("ul.tr-ev", agents.slice(0, 6).map((e) => h("li", h("b", e.detail === "agent posing as a browser" ? "An AI agent posing as a browser" : `An AI agent (${e.detail})`), h("span", ` from ${net(e)}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
+          : h("p.muted", "None yet. This fills when something reads the line meant for AI agents and does what it says.")),
+      h("section.panel", h("div.ph", h("h3", "Latest catches")),
+        events.length ? h("ul.tr-ev", events.slice(0, 8).map((e) => h("li", h("span.tr-tag", KIND[e.kind] || e.kind), h("span", ` ${e.detail}, ${e.tool}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
+          : h("p.muted", "Nothing notable yet."))));
+}

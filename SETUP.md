@@ -35,7 +35,7 @@ The AI library advisories use the workflow's built-in `GITHUB_TOKEN`, so there i
 
 Check that it works:
 ```bash
-curl -s "https://fp-cafe.pages.dev/api/board?game=phish&period=week"
+curl -s "https://fpcafe.albux.dev/api/board?game=phish&period=week"
 ```
 You should get `{"game":"phish","period":"week","rows":[]}`. If you see `leaderboards are not set up yet`, the binding or the secret is missing.
 
@@ -76,15 +76,35 @@ The 3-hourly pipeline is the full refresh. The fast-moving parts (attack flows, 
 
 Check it:
 ```bash
-curl -s "https://fp-cafe.pages.dev/api/live?f=map,events" | head -c 600
+curl -s "https://fpcafe.albux.dev/api/live?f=map,events" | head -c 600
 ```
 The first call after a deploy may show empty parts. Each request refreshes at most a few stale sources (the free plan allows 10 ms of CPU per request), so everything fills in after a few page views.
 
-## 4. Branch protection with data commits
+## 4. Own domain and honeypot
+The site runs on `https://fpcafe.albux.dev` (Pages → **Custom domains**). The GitHub jobs use the repository **variable** `SITE_URL` = `https://fpcafe.albux.dev`.
+
+**Redirects** (the old address and the bare domain):
+1. **albux.dev and www.albux.dev → the café.** In the albux.dev zone, **DNS → Add record** twice: type `AAAA`, name `@` and then `www`, content `100::`, **Proxied**. (`100::` is a "discard" address; Cloudflare answers before anything reaches it.) Then **Rules → Redirect Rules → Create rule**: "Custom filter expression", Hostname *is in* `albux.dev`, `www.albux.dev`; Then: **Dynamic**, expression `concat("https://fpcafe.albux.dev", http.request.uri.path)`, status **301**, **Preserve query string** on.
+2. **fp-cafe.pages.dev → the café.** Account home → **Bulk Redirects** → create a list with one URL redirect: source `fp-cafe.pages.dev`, target `https://fpcafe.albux.dev`, status **301**, and tick **Preserve query string**, **Subpath matching** and **Preserve path suffix** (leave **Include subdomains** off so preview builds still work). Then create a Bulk Redirect rule that uses the list. Move your progress first (step below), because after this the old address can't be opened.
+3. **Your progress** lives in the browser per address. On the old address open **Me → Your data → Copy my data**, then on the new address **Me → Your data → Import**.
+
+**Honeypot.** Make a new random value (don't reuse another secret):
+```bash
+openssl rand -hex 32
+```
+Add it in **fp-cafe → Settings → Variables and Secrets** as a **Secret** named `TRAP_SECRET`, then redeploy. The D1 tables create themselves on the first catch (they're also listed at the end of `db/schema.sql`). Check it:
+```bash
+curl -s https://fpcafe.albux.dev/.env | head -3        # a fake .env
+curl -s https://fpcafe.albux.dev/api/trap | head -c 200   # {"on":true,...}
+```
+Leave **Bot Fight Mode** off: on the Free plan it can't make exceptions and would challenge the GitHub jobs. In **AI Crawl Control**, block Training and Agent and allow Search.
+
+## 5. Branch protection with data commits
 The data job pushes to `main`. The `protect-main` ruleset (restrict deletions, block force pushes) allows that. If you later turn on **Require a pull request** or **Require status checks**, add **GitHub Actions** to the ruleset's bypass list, or the refresh will stop.
 
-## 5. Limits worth knowing
+## 6. Limits worth knowing
 * Cloudflare Pages free plan: 500 builds a month. The refresh runs at most 8 times a day (about 240 builds a month), and only commits when data changed.
 * Pages Functions free plan: 100,000 requests a day. D1 free plan: 5 million reads a day.
 * `live-feed` makes about 25 requests to `/api/live` and one to `/api/ingest` every 5 minutes (about 7,500 a day) and one D1 write per push.
+* The honeypot writes at most 40 rows per 10 seconds per Cloudflare server and keeps 30 days, well inside D1's free 100,000 writes a day. Decoy hits count as Functions requests.
 * `/api/live`: an open tab asks for the feeds of the page on screen every 1.5 to 5 minutes, and only while the tab is visible. That's about 30 to 40 requests an hour per open tab. If the site gets popular, add a Cloudflare rate-limiting rule for `/api/live` (for example 60 requests a minute per IP).
