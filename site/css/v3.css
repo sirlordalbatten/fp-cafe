@@ -815,3 +815,31 @@ p.cert-by{margin:0 0 4px}
 @media (max-width:560px){.cb-grid{grid-template-columns:1fr}.cb-row dt{margin-top:4px}}
 .evn{color:#C3A8FF;font-weight:600}
 .mf-trend{color:var(--muted);font-style:italic}
+/* v6.5: CVE highlights on the lounge (small, so the map stays the main thing) */
+.hl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.hl-i{display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:100%;text-align:left;background:#0D1530;border:1px solid #1E2A4C;border-radius:9px;padding:8px 10px;color:var(--text)}
+.hl-i:hover,.hl-i:focus-visible{border-color:#3A4878}
+.hl-top{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
+.hl-p{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.hl-tag{font-size:11.5px;color:var(--muted)}
+.hl-g{font-size:13px;line-height:1.4;color:#C9D2EA;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* v6.5: tycoon people and tools */
+.unit2{display:inline-flex;width:40px;height:40px;flex:none}
+.unit2 .tyart{width:100%;height:100%}
+.unit2.mini{width:40px;height:40px;background:#0D1530;border:1px solid #1E2A4C;border-radius:10px;padding:3px}
+.tyart .ta-glow{animation:taGlow 2.6s ease-in-out infinite}
+@keyframes taGlow{50%{opacity:.45}}
+/* v6.5: Password lab, how attackers get passwords */
+.pwk{margin-top:16px}
+.pwk-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 18px;margin-bottom:14px}
+.pwk-list{display:flex;flex-wrap:wrap;gap:6px}
+.pwk-b{background:#0D1530;border:1px solid #26335C;color:var(--text);border-radius:999px;padding:5px 12px;font-size:13.5px}
+.pwk-b:hover{border-color:#3A4878}
+.pwk-b.on{background:#5CE1C6;border-color:#5CE1C6;color:#0B1124;font-weight:600}
+.pwk-card{background:#0D1530;border:1px solid #1E2A4C;border-radius:12px;padding:14px 16px}
+.pwk-card h4{margin:0 0 6px;font-size:17px}
+.pwk-card dl{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 14px;margin:10px 0 0}
+.pwk-r{display:contents}.pwk-r dt{color:var(--muted);font-size:13px}.pwk-r dd{margin:0;line-height:1.45}
+.pwk-r.good dd{color:#7BE8D2}
+.pwk-first{margin-top:10px;padding:8px 12px;border-radius:9px;background:#1A1430;border:1px solid #3A2E5C}
+@media (max-width:560px){.pwk-card dl{grid-template-columns:1fr}}

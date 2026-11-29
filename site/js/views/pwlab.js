@@ -4,6 +4,7 @@ import { sfx, sting } from "../audio.js";
 import { bump, earn, xp } from "../state.js";
 import { avatar } from "../art.js";
 import { COMMON_PW, WALKS, PW_VERDICTS, PP_WORDS, CRACK, CAST } from "../content/legacy.js";
+import { GROUPS, METHODS } from "../content/pwcrack.js";
 
 const leet = (s) => s.toLowerCase().replace(/[@4]/g, "a").replace(/3/g, "e").replace(/[1!|]/g, "i").replace(/0/g, "o").replace(/[$5]/g, "s").replace(/7/g, "t");
 function analyse(pw) {
@@ -41,7 +42,9 @@ export async function mount(sec) {
       <div class="pp"><p class="lbl">Want a strong one?</p><p class="muted small">Four random words beat most "complex" passwords, and you can actually remember them. Generated with your browser's secure random numbers.</p>
         <div class="row"><button class="btn" id="ppGen">Generate a passphrase</button><code class="ppout" id="ppOut"></code><button class="btn ghost sm" id="ppCopy" hidden>Copy</button></div></div></div>
     <div class="panel"><div class="ph"><h3>Crack a colleague</h3><span class="muted">a new victim every day</span></div><div id="crack"></div></div>
-  </div>`);
+  </div>
+  <section class="panel pwk" aria-labelledby="pwkH"><div class="ph"><h3 id="pwkH">How attackers get passwords</h3><span class="muted small">pick one to see how it works and how to stop it</span></div>
+    <div class="pwk-groups" id="pwkGroups"></div><div class="pwk-card" id="pwkCard" aria-live="polite"></div></section>`);
   const inp = $("#pwIn");
   inp.addEventListener("input", check);
   const co = $("#pwCo"); co.value = String(store.get("pwCompany", "") || ""); co.addEventListener("input", () => { store.set("pwCompany", co.value.slice(0, 40)); check(); });
@@ -53,7 +56,30 @@ export async function mount(sec) {
     $("#ppOut").textContent = p; $("#ppCopy").hidden = false; sfx("pop");
   });
   $("#ppCopy").addEventListener("click", () => copyText($("#ppOut").textContent, "Passphrase copied"));
-  crack();
+  crack(); methods();
+}
+let pwkSel = "spray";
+function methods() {
+  const box = $("#pwkGroups"); if (!box) return;
+  put(box, GROUPS.map(([g, name]) => h("div.pwk-g", h("p.lbl", name), h("div.pwk-list", METHODS.filter((m) => m.g === g).map((m) =>
+    h("button.pwk-b" + (m.id === pwkSel ? ".on" : ""), { type: "button", "aria-pressed": String(m.id === pwkSel), onclick: () => { pwkSel = m.id; methods(); } }, m.n))))));
+  const m = METHODS.find((x) => x.id === pwkSel);
+  const row = (k, v, cls = "") => h("div.pwk-r" + cls, h("dt", k), h("dd", v));
+  put($("#pwkCard"), h("h4", m.n), h("p", m.how), h("dl", row("What they need", m.needs), row("Example", m.ex), row("How fast", m.speed),
+    row("What stops it", m.stop, ".good"), row("What your SOC sees", m.see)));
+}
+/** The attack most likely to get this password first, from what the checker found. */
+function firstFall(pw, a) {
+  const low = pw.toLowerCase();
+  if (COMMON_PW.includes(low) || COMMON_PW.includes(leet(pw))) return ["spray", "Password spraying: it's one of the first few guesses on every list."];
+  const co = String(store.get("pwCompany", "") || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (co.length >= 3 && leet(pw).replace(/[^a-z0-9]/g, "").includes(co)) return ["spray", "Password spraying: company name plus a number is a standard guess against staff."];
+  if (/(summer|winter|spring|autumn|fall|january|february|march|april|june|july|august|september|october|november|december)/i.test(pw)) return ["spray", "Password spraying: month or season plus year is guessed against every account."];
+  if (WALKS.some((w) => low.includes(w))) return ["dict", "Dictionary attack: keyboard patterns are in every wordlist."];
+  if (/^[A-Z][a-z]+\d+[!@#$%^&*]?$/.test(pw) || /(19|20)\d{2}/.test(pw)) return ["rules", "Rules attack: word, capital, year and symbol are the first changes a cracker tries."];
+  if (pw.length <= 9) return ["mask", "Mask attack: every password this short can be tried on a GPU if the hash is fast."];
+  if (a.bits < 50) return ["combo", "Combinator or hybrid attack: long, but built from predictable pieces."];
+  return ["stuff", "Nothing cracks this quickly. The real risk is reuse: if it leaks from another site, credential stuffing gets it."];
 }
 function check() {
   const pw = $("#pwIn").value, a = analyse(pw), box = $("#pwOut"); const meter = $("#pwMeter");
@@ -62,7 +88,8 @@ function check() {
   meter.style.width = Math.min(100, (a.bits / 90) * 100) + "%"; meter.className = "pw-" + PW_VERDICTS.indexOf(v);
   put(box, h("p.pw-verdict", v[1]), h("p", v[2]),
     h("div.pw-times", [[g / 10, "Guessing at a login page, 10 a second"], [g / 1e4, "Stolen hash, slow algorithm like bcrypt"], [g / 1e10, "Stolen hash, fast algorithm, one GPU rig"]].map(([s, l]) => h("div", h("b", fmtTime(s)), h("span", l)))),
-    a.found.length ? h("ul.tight", a.found.map((f) => h("li", f))) : null);
+    a.found.length ? h("ul.tight", a.found.map((f) => h("li", f))) : null,
+    (() => { const [id, why] = firstFall(pw, a); return h("p.pwk-first", h("b", "Most likely to fall to: "), why, " ", h("button.linkbtn", { type: "button", onclick: () => { pwkSel = id; methods(); $("#pwkCard")?.scrollIntoView({ block: "nearest", behavior: "smooth" }); } }, "How that works")); })());
 }
 // Structure of a password in plain words: "6 letters, 4 digits, 1 symbol".
 function shape(pw) {

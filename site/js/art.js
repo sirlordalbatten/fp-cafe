@@ -94,6 +94,8 @@ function faceFeatures(k, mood, C) {
   return { brow, eyes, lids, nose, mouth: `<g class="m-mouth">${mouth}</g>${talk}` };
 }
 
+let mascotN = 0;
+const uniq = (svg, k, uid) => svg.replace(new RegExp(`(id="|url\\(#)(sk|top|hat|hj|desk|rim)-${k}(?=[")])`, "g"), `$1$2-${k}${uid}`);
 export function mascot(kindIn, hat, mood, react) {
   const k = charKey(kindIn); const C = CHARS[k]; const md = react ? "happy" : mood;
   const f = faceFeatures(k, md, C);
@@ -113,10 +115,13 @@ export function mascot(kindIn, hat, mood, react) {
   const hands = `<g class="m-hands"><ellipse class="m-hl" cx="47" cy="101.5" rx="6" ry="3.6" fill="${C.skin}"/><ellipse class="m-hr" cx="73" cy="101.5" rx="6" ry="3.6" fill="${C.skin}"/></g>`;
   const zz = md === "sleepy" ? `<g class="m-z" fill="#C9D4FF" font-size="11" font-weight="700"><text x="88" y="26">z</text><text x="95" y="15">z</text></g>` : "";
   const hatG = hat ? `<g class="m-hat" transform="translate(24 4.5) scale(.9)">${hatArt(hat)}</g>` : "";
-  return `<svg viewBox="12 4 96 103" class="buddy-svg char-${k}" aria-hidden="true">${defs}
+  // Gradient ids get a per-drawing suffix. With two buddies on the page (one in a hidden view), shared ids
+  // made the visible one point at the hidden one's gradients, which don't render, so its body vanished.
+  const uid = "-" + (++mascotN);
+  return uniq(`<svg viewBox="12 4 96 103" class="buddy-svg char-${k}" aria-hidden="true">${defs}
     <g class="m-bob"><g class="m-breathe">${hairBack(k, C)}${outfit(k, C)}${neck}${head}${extras(k, C) && k === "theo" ? "" : ""}${hairFront(k, C)}
       <g class="m-eyes">${f.eyes}<g class="m-pupils"></g>${f.lids}</g>${f.brow}${f.nose}${k === "theo" ? extras(k, C) : ""}${f.mouth}${k !== "theo" ? extras(k, C) : ""}${headset(k)}${hatG}</g>
-      ${arms}${desk}${hands}</g>${zz}</svg>`;
+      ${arms}${desk}${hands}</g>${zz}</svg>`, k, uid);
 }
 export function avatar(a,size){ const s=size||48;
   const hair={short:`<path d="M13 21c0-8 5-12 11-12s11 4 11 12c-2-4-6-6-11-6s-9 2-11 6z" fill="${a.hair}"/>`,

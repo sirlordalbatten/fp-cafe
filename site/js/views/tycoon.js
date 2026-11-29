@@ -2,6 +2,7 @@
 import { $, h, html, put, store, obj, num, arr, fmtNum, toast, rnd, pick, shuffle, visible, icon, modal } from "../core.js";
 import { sfx, sting } from "../audio.js";
 import { earn, xp, bump } from "../state.js";
+import { unitArt } from "../tyart.js";
 
 const GEN = [
   { id: "l1", n: "L1 analyst", d: "Coffee in, triage out.", c: 15, r: 0.6, room: "floor", burn: 1 },
@@ -139,14 +140,14 @@ function floorUI() {
     const open = S.total >= unlock || GEN.some((g) => g.room === id && S.owned[g.id] > 0);
     const units = GEN.filter((g) => g.room === id).flatMap((g) => Array.from({ length: Math.min(12, S.owned[g.id]) }, () => g.id));
     return h("div.room" + (open ? "" : ".locked"), h("p.rname", name, open ? "" : ` · unlocks at ${fmtNum(unlock)} alerts`),
-      h("div.desks", open ? (units.length ? units.map((u, i) => h("span.unit.u-" + u, { title: GEN.find((g) => g.id === u).n }, h("i.screen"), h("i.body"))) : h("span.muted.small", "empty")) : null));
+      h("div.desks", open ? (units.length ? units.map((u, i) => h("span.unit2", { title: GEN.find((g) => g.id === u).n }, unitArt(u, i))) : h("span.muted.small", "empty")) : null));
   }));
 }
 function gensUI(soft = false) {
   const box = $("#tyGens"); if (!box) return;
   if (soft) { [...box.children].forEach((row) => { const g = GEN.find((x) => x.id === row.dataset.id); row.querySelector("button").disabled = S.bank < cost(g); row.querySelector(".c").textContent = fmtNum(cost(g)); }); return; }
   put(box, GEN.map((g) => h("div.genrow", { dataset: { id: g.id } },
-    h("span.unit.mini.u-" + g.id, h("i.screen"), h("i.body")),
+    h("span.unit2.mini", unitArt(g.id, 3)),
     h("div.grow", h("b", g.n), h("span.muted.small", ` ×${S.owned[g.id]} · ${fmtNum(g.r * mult(g.id))}/s each`), h("p.small.muted", g.d)),
     h("button.btn.sm", { disabled: S.bank < cost(g), onclick: () => buy(g) }, "Hire ", h("span.c", fmtNum(cost(g)))))));
 }

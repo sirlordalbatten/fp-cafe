@@ -1,7 +1,8 @@
 // Lounge: the live dashboard. A world threat map, the numbers that matter, what to patch first,
 // what the internet is scanning, who ransomware gangs are hitting, the arrivals board and the pager.
-import { $, h, html, ext, put, on, RM, ago, store, fmtNum, modal, nextPatchTuesday, daysSince, seedFrom, mulberry32, pick, pickDay, todayKey } from "../core.js";
-import { load, cveList, loaded, oneEach } from "../data.js";
+import { $, h, html, ext, put, on, RM, ago, store, fmtNum, modal, seedFrom, mulberry32, pick, pickDay, todayKey } from "../core.js";
+import { load, cveList, loaded, oneEach, when } from "../data.js";
+import { brief, urgencyPill } from "../cvebrief.js";
 import { live, liveAt, sourceAge } from "../live.js";
 import { detail, status, productName, isEdge } from "../cvecard.js";
 import { clatter, sfx } from "../audio.js";
@@ -9,7 +10,7 @@ import { profile } from "../state.js";
 import { drill } from "../incidents.js";
 import { shiftState } from "./shift.js";
 
-let cves = [], news = null, rw = null, tm = null, cvesRaw = null, stats = {};
+let cves = [], news = null, rw = null, tm = null, cvesRaw = null;
 let page = 0, flapTimer = 0, clockTimer = 0, world = null, mapPaused = false;
 const FLAP_CH = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-./";
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -38,9 +39,8 @@ export async function mount(sec) {
     <div class="map-legend" aria-hidden="true"><span class="lg ddos">Web attack (layer 7)</span><span class="lg l3">Network DDoS (layer 3)</span><span class="lg rw">Ransomware claim</span><span class="lg c2">Botnet C2</span><span class="lg mw">Malware</span></div>
     <p class="map-src" id="mapSrc"></p>
   </section>
-  <div class="ktiles" id="ktiles"></div>
   <div class="lgrid">
-    <section class="panel"><div class="ph"><h3>Patch first</h3><a class="link" href="#menu">All CVEs</a></div><ol class="pf" id="pfList"></ol></section>
+    <section class="panel"><div class="ph"><h3>CVE highlights</h3><a class="link" href="#menu">All CVEs</a></div><ol class="hl" id="pfList"></ol></section>
     <section class="panel"><div class="ph"><h3>Most-scanned ports</h3><span class="muted small" id="portSrc"></span></div><ol class="bars vbars2" id="ports"></ol></section>
     <section class="panel"><div class="ph"><h3>Ransomware this week</h3><a class="link" href="#malware">Malware bar</a></div><ol class="bars" id="rwMini"></ol></section>
   </div>
@@ -73,9 +73,9 @@ export async function refresh() {
   apply(c, n, r, t);
 }
 function apply(c, n, r, t) {
-  cvesRaw = c; news = n; rw = r; tm = t; stats = c ? c.stats : {};
+  cvesRaw = c; news = n; rw = r; tm = t;
   cves = cveList(c);
-  map(); tiles(); patchFirst(); ports(); rwMini(); board(true); ticker();
+  map(); patchFirst(); ports(); rwMini(); board(true); ticker();
   const ic = $("#infocon"); if (tm?.infocon) { ic.hidden = false; ic.className = "infocon ic-" + tm.infocon; ic.textContent = `Infocon ${tm.infocon}`; ic.title = "SANS Internet Storm Center threat level"; }
 }
 
@@ -284,26 +284,11 @@ function mapLeft() {
     const delta = prev ? Math.round(((last[1] - prev[1]) / Math.max(1, prev[1])) * 100) : null;
     out.push(h("div.mcount", { title: "Firewall log records reported to SANS DShield sensors (top 10 ports). Today's figure is estimated from yesterday's rate until the day's count arrives." },
       h("span.mc-l", "Attack reports so far today"), h("span.mc-n", { id: "mcCount" }, "0"), h("span.mc-d", `Yesterday ${fmtNum(last[1])}${delta === null ? "" : ` (${delta > 0 ? "+" : ""}${delta}% on the day before)`}`)));
-    out.push(h("div.ms", h("h4", "Daily attack reports, 14 days"), dayBars(daily)));
   }
   const ser = liveMap?.series?.length > 8 ? liveMap.series.map(([t, v]) => [t, v]) : (tm?.radar?.series || []).map(([t, v]) => [t + ":00Z", v]);
   if (ser.length > 4) out.push(h("div.ms", h("h4", liveMap?.series?.length > 8 ? "Attack traffic, last 24 hours" : "Attack traffic, 7 days"), traffic(ser)));
   put(box, out.length ? out : [h("p.muted.small", "Counters appear after the next data refresh.")]);
   counter(); clearInterval(counterTimer); counterTimer = setInterval(() => { if (onLounge()) counter(); }, 1000);
-}
-function dayBars(daily) {
-  const w = 200, hh = 60, max = Math.max(1, ...daily.map((d) => d[1])), bw = w / daily.length;
-  const svg = el("svg", { viewBox: `0 0 ${w} ${hh + 12}`, class: "daybars", role: "img", "aria-label": "Daily attack reports for the last 14 days" });
-  daily.forEach(([d, v], i) => {
-    const bh = Math.max(2, (v / max) * hh); const r = el("rect", { x: i * bw + 1, y: hh - bh, width: bw - 2, height: bh, rx: 2, class: i === daily.length - 1 ? "db-last" : "db" });
-    r.style.animationDelay = `${i * 40}ms`;
-    const t = el("title"); t.textContent = `${new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}: ${fmtNum(v)}`; r.append(t);
-    svg.append(r);
-  });
-  const lab = (x, s, a) => { const t = el("text", { x, y: hh + 11, class: "db-x", "text-anchor": a }); t.textContent = s; svg.append(t); };
-  const fmt = (d) => new Date(d + "T12:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  lab(0, fmt(daily[0][0]), "start"); lab(w, fmt(daily[daily.length - 1][0]), "end");
-  return svg;
 }
 function traffic(ser) {
   const w = 200, hh = 50, vals = ser.map((p) => p[1]), max = Math.max(...vals) || 1, min = Math.min(...vals);
@@ -332,15 +317,8 @@ function mapStats() {
   if (ind.length) cards.push(h("div.ms", h("h4", "Most attacked industries"), h("ol", rankRows(ind, (v) => v + "%", (k) => k))));
   else if (rw?.sectors30?.length) cards.push(h("div.ms", h("h4", "Sectors ransomware hit, 30 days"), h("ol", rankRows(rw.sectors30, (v) => v, (k) => k))));
   if (L?.rules?.length) cards.push(h("div.ms", h("h4", "Exploit types blocked"), h("ol", rankRows(L.rules, (v) => v + "%", nice))));
-  const mit = L?.mitigation?.length ? L.mitigation : tm?.radar?.mitigation || [];
-  if (mit.length) cards.push(h("div.ms", h("h4", "How attacks were stopped"), h("ol", rankRows(mit, (v) => v + "%", nice))));
-  if (L?.email?.cats?.length) cards.push(h("div.ms", h("h4", "Phishing in email", L.email.malicious != null ? h("span.muted", ` ${L.email.malicious}% malicious`) : null), h("ol", rankRows(L.email.cats, (v) => v + "%", nice))));
-  const groups = {}; for (const e of liveEvents) if (e.k === "ransom" && Date.now() - Date.parse(e.t) < 3 * 864e5) groups[e.g] = (groups[e.g] || 0) + 1;
-  const gl = Object.entries(groups).sort((a, b) => b[1] - a[1]);
-  if (gl.length) cards.push(h("div.ms", h("h4", "Ransomware claims, 3 days"), h("ol", rankRows(gl, (v) => v, (k) => k))));
-  const mal = L?.c2?.malware?.length ? L.c2.malware : tm?.c2?.malware || [];
-  if (mal.length) cards.push(h("div.ms", h("h4", "Top botnet malware"), h("ol", rankRows(mal, (v) => v, (k) => k))));
-  put($("#mapStats"), cards.slice(0, 6)); $("#mapStats").hidden = !cards.length;
+  // Only the two that explain the map. The other four lived here before and nobody read them.
+  put($("#mapStats"), cards); $("#mapStats").hidden = !cards.length;
 }
 function mapSrc() {
   const L = liveMap; const src = [L?.radar || tm?.radar ? `Cloudflare Radar (attacks mitigated by Cloudflare, ${L?.radar ? "last 2 hours" : "last 24 hours"})` : "",
@@ -351,7 +329,7 @@ function mapSrc() {
 export function onLive(feeds) {
   if (feeds.includes("map")) liveMap = live("map");
   if (feeds.includes("events")) { liveEvents = live("events") || []; takeEvents(liveEvents, false); }
-  if (feeds.includes("cves")) { cvesRaw = loaded("cves"); cves = cveList(cvesRaw); stats = cvesRaw?.stats || stats; tiles(); patchFirst(); }
+  if (feeds.includes("cves")) { cvesRaw = loaded("cves"); cves = cveList(cvesRaw); patchFirst(); }
   const ic = $("#infocon"); const lv = liveMap?.isc?.infocon;
   if (ic && lv) { ic.hidden = false; ic.className = "infocon ic-" + lv; ic.textContent = `Infocon ${lv}`; }
   if (feeds.includes("map")) ports();
@@ -365,44 +343,20 @@ function toggleFull() {
 document.addEventListener("fullscreenchange", () => { const b = $("#mapFull span"); if (b) b.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
 
 // ---------- KPI tiles with sparklines ----------
-function spark(values, cls) {
-  const w = 120, hh = 34, max = Math.max(1, ...values), n = values.length;
-  const pts = values.map((v, i) => [((i / Math.max(1, n - 1)) * w).toFixed(1), (hh - 2 - (v / max) * (hh - 6)).toFixed(1)]);
-  const svg = el("svg", { viewBox: `0 0 ${w} ${hh}`, class: "ksp " + cls, preserveAspectRatio: "none", "aria-hidden": "true" });
-  svg.append(el("path", { d: `M0 ${hh} L${pts.map((p) => p.join(" ")).join(" L")} L${w} ${hh}Z`, class: "sp-area" }), el("path", { d: `M${pts.map((p) => p.join(" ")).join(" L")}`, class: "sp-line", pathLength: 100 }));
-  return svg;
-}
-function countTo(node, to) {
-  const t0 = performance.now(), ms = 900;
-  const step = (t) => { const k = Math.min(1, (t - t0) / ms); node.textContent = fmtNum(Math.round(to * (1 - Math.pow(1 - k, 3)))); if (k < 1) requestAnimationFrame(step); };
-  requestAnimationFrame(step);
-}
-function tiles() {
-  const days = []; for (let i = 29; i >= 0; i--) days.push(new Date(Date.now() - i * 864e5).toISOString().slice(0, 10));
-  const by = {}; for (const k of cvesRaw?.kev || []) by[k.added] = (by[k.added] || 0) + 1;
-  const kevDaily = days.map((d) => by[d] || 0);
-  const pt = nextPatchTuesday(new Date()); const ptd = Math.max(0, Math.ceil((pt - new Date()) / 864e5));
-  const top = tm?.ports?.[0];
-  const T = [];
-  const tile = (href, n, label, extra, tone) => {
-    const num = h("span.kn", "0"); const a = h("a.kt" + (tone ? "." + tone : ""), { href }, h("span.kl", label), num, extra || null);
-    if (typeof n === "number") countTo(num, n); else num.textContent = n;
-    return a;
-  };
-  T.push(tile("#menu", stats.kevAdded7 ?? 0, "Exploited CVEs this week", spark(kevDaily, "sp-red"), stats.kevAdded7 >= 5 ? "hot" : ""));
-  if (rw?.daily?.length) T.push(tile("#malware", rw.total7 || 0, "Ransomware posts this week", spark(rw.daily.map((d) => d[1]), "sp-violet")));
-  if (tm?.c2) T.push(tile("#malware", tm.c2.online, "Botnet C2 servers online", h("span.ks", `${fmtNum(tm.c2.total)} tracked`)));
-  if (top) T.push(tile("#lounge", `${top[0]}`, "Most-scanned port today", h("span.ks", PORTS[top[0]] || "")));
-  T.push(tile("#shift", ptd, "Days to Patch Tuesday", h("span.ks", pt.toLocaleDateString(undefined, { day: "numeric", month: "short" })), ptd <= 1 ? "warn" : ""));
-  put($("#ktiles"), T);
-}
-
 // ---------- panels ----------
+// CVE highlights: two exploited ones to patch first, two of the newest serious ones, one per product.
 function patchFirst() {
   const score = (c) => (c.ransomware ? 40 : 0) + (isEdge(c) ? 30 : 0) + (c.epss || 0) * 30 + Math.max(0, 30 - (Date.now() - Date.parse(c.date || 0)) / 864e5);
-  const top = oneEach(cves.filter((c) => c.kev && !c.snapshot).sort((a, b) => score(b) - score(a))).slice(0, 5);
-  put($("#pfList"), top.length ? top.map((c) => { const [st, cls] = status(c); return h("li", h("button.pf-i", { type: "button", onclick: () => detail(c) },
-    h("span.pf-top", h("b", productName(c)), h("span.pill.stp." + cls, st)), h("span.muted.small", c.id + (c.date ? ` · ${ago(c.date + "T12:00:00Z")}` : "")))); })
+  const exploited = oneEach(cves.filter((c) => c.kev && !c.snapshot).sort((a, b) => score(b) - score(a))).slice(0, 2);
+  const taken = new Set(exploited.map((c) => `${c.vendor}|${c.product}`));
+  const fresh = oneEach(cves.filter((c) => !c.kev && c.date && !taken.has(`${c.vendor}|${c.product}`)).sort((a, b) => b.date.localeCompare(a.date)))
+    .map((c) => ({ c, b: brief(c) })).filter((x) => x.b.urgency.level === "now" || x.b.urgency.level === "week").slice(0, 2).map((x) => x.c);
+  const rows = [...exploited, ...fresh];
+  put($("#pfList"), rows.length ? rows.map((c) => { const b = brief(c);
+    return h("li", h("button.hl-i", { type: "button", onclick: () => detail(c) },
+      h("span.hl-top", urgencyPill(b.urgency), h("b.hl-p", b.product), h("span.hl-tag", c.kev ? "exploited" : "new")),
+      h("span.hl-g", b.gist),
+      h("span.muted.small.mono", `${c.id} · ${c.kev ? "added " : ""}${when(c.date)}`))); })
     : [h("li.muted", "Live data is on its way.")]);
 }
 function barsInto(box, items, cls) {
