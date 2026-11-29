@@ -1,6 +1,14 @@
 // Entry point: router, top strip, radio, background, onboarding.
 // Each section lives in js/views/<name>.js and is loaded the first time it's opened.
 import { $, $$, h, icon, store, on, emit, toast, pad, nextPatchTuesday, ago, RM, countUp, fmtNum, num } from "./core.js";
+
+// A new deploy went out while this tab was open: offer a reload instead of showing old code.
+on("newversion", () => {
+  if ($("#newVer")) return;
+  const bar = h("div.newver", { id: "newVer", role: "status" }, h("span", "FP Café was just updated."),
+    h("button.btn.sm", { type: "button", onclick: () => location.reload() }, "Reload"), h("button.linkbtn", { type: "button", onclick: () => bar.remove() }, "Later"));
+  document.body.append(bar);
+});
 import { Snd, sfx, setChannel, setVolume, setSfx } from "./audio.js";
 import { load, statusLine, refresh } from "./data.js";
 import { pull, liveAt } from "./live.js";

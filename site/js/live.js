@@ -133,6 +133,8 @@ export async function pull(feeds) {
       await MERGE[f]?.(v); emit("live:" + f, v);
     }
     for (const [k, s] of Object.entries(obj(d.src))) if (/^[a-z0-9:]{1,20}$/.test(k)) state.src[k] = { age: num(s?.age, null, 0), ok: s?.ok === true };
+    const build = typeof d.build === "string" && /^[0-9a-f]{7,12}$/.test(d.build) ? d.build : "";
+    if (build) { if (!state.build) state.build = build; else if (build !== state.build && !state.told) { state.told = true; emit("newversion", build); } }   // a deploy happened since this tab loaded
     state.at = Date.now(); emit("live", feeds);
     return true;
   } catch (e) { console.info("[live]", String(e.message || e)); return false; }

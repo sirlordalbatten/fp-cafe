@@ -174,3 +174,12 @@ test("ingest refuses an oversized source body", async () => {
   const big = { source: "isc", data: { infocon: "green", ports: [[22, 1]], pad: "x".repeat(5000) } };
   await assert.rejects(ingest({ request: req("Bearer " + SECRET, big), env: { LIVE_INGEST_SECRET: SECRET }, store }), (e) => e.status === 413);
 });
+
+test("the live API reports the deploy's short commit ID, and nothing else from the environment", async () => {
+  const off = async () => { throw new Error("offline"); };
+  const out = await serveLive({ feeds: ["cves"], env: { CF_PAGES_COMMIT_SHA: "397c2651a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7", TRAP_SECRET: "x".repeat(40) }, store: memoryStore(new Map()), fx: off, now: NOW });
+  assert.equal(out.build, "397c2651a2b3");
+  assert.ok(!JSON.stringify(out).includes("xxxx"));
+  const bad = await serveLive({ feeds: ["cves"], env: { CF_PAGES_COMMIT_SHA: "<script>" }, store: memoryStore(new Map()), fx: off, now: NOW });
+  assert.equal(bad.build, "");
+});

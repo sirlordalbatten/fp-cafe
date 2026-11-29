@@ -4,7 +4,7 @@ FP Café is a static site plus a small leaderboard API (`/api/run`, `/api/score`
 
 ## Reporting a vulnerability
 
-Please report privately through **GitHub → Security → Report a vulnerability** on this repository (also listed in `/.well-known/security.txt`). Do not open a public issue.
+Please report privately through **GitHub → Security → Report a vulnerability** on this repository, or by email to security@albux.dev (both listed in `/.well-known/security.txt`). Do not open a public issue.
 
 You can expect a reply within 7 days. Good-faith research is welcome; please don't run automated scanners at volume against the live site or test anything that would affect other visitors.
 

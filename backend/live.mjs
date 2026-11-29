@@ -370,7 +370,8 @@ export async function serveLive({ feeds, env = {}, store = memoryStore(), fx = m
   }));
   const out = {}; for (const f of feeds) out[f] = FEEDS[f].build(have, now);
   const src = Object.fromEntries(keys.map((k) => [k, have[k] ? { age: Math.round(age(k) / 1000), ok: have[k].ok && have[k].body !== null, ...(have[k].err ? { err: have[k].err } : {}) } : { age: null, ok: false }]));
-  return { generated: new Date(now).toISOString(), feeds: out, src, pending: stale.length - pick.length };
+  const build = /^[0-9a-f]{7,40}$/.test(String(env.CF_PAGES_COMMIT_SHA || "")) ? env.CF_PAGES_COMMIT_SHA.slice(0, 12) : "";   // lets open tabs notice a new deploy
+  return { generated: new Date(now).toISOString(), feeds: out, src, pending: stale.length - pick.length, build };
 }
 
 // ---------- pushed data (POST /api/ingest) ----------

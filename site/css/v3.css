@@ -928,3 +928,5 @@ p.cert-by{margin:0 0 4px}
 .tr-table td{padding:7px 10px;border-bottom:1px solid #16203F;vertical-align:top}
 .tr-table td.num{text-align:right;font-weight:700}
 .tr-pager{justify-content:center;gap:12px;margin-top:10px;align-items:center}
+/* v6.11: new version notice */
+.newver{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;background:#1A2547;border:1px solid #5CE1C6;border-radius:12px;padding:10px 14px;box-shadow:0 8px 24px #0008;color:var(--text);font-size:14px}
