@@ -211,12 +211,13 @@ export const SOURCES = {
   c2: { ttl: 30 * MIN, cost: 1, async run(fx, env, now) {
     const rows = await fx("https://feodotracker.abuse.ch/downloads/ipblocklist.json", { headers: env.ABUSECH_AUTH_KEY ? { "Auth-Key": env.ABUSECH_AUTH_KEY } : {} });
     if (!Array.isArray(rows) || !rows.length) throw new Error("empty");
-    const byc = {}, bym = {}, recent = [];
+    const byc = {}, bym = {}, bya = {}, recent = [];
     for (const r of rows) {
       const c = cc(r.country), m = clean(r.malware, 40); if (c) byc[c] = (byc[c] || 0) + 1; if (FAMILY.test(m)) bym[m] = (bym[m] || 0) + 1;
+      const a = Number(r.as_number); if (Number.isInteger(a) && a > 0 && a < 4294967296) bya[a] = (bya[a] || 0) + 1;   // networks hosting C2 (for the honeypot's intel check)
       const t = iso(r.first_seen); if (t && now - Date.parse(t) < 7 * 864e5 && FAMILY.test(m)) recent.push({ k: "c2", t, cc: c, g: m });
     }
-    return { countries: top(byc, 40), malware: top(bym, 10), recent: recent.sort(byDate).slice(0, 25) };
+    return { countries: top(byc, 40), malware: top(bym, 10), asns: Object.keys(bya).map(Number).slice(0, 2000), recent: recent.sort(byDate).slice(0, 25) };
   } },
   rw: { ttl: 6 * MIN, cost: 2, async run(fx) {
     const rows = await fx("https://api.ransomware.live/v2/recentvictims", { timeout: 15000 });
@@ -301,7 +302,7 @@ export const FEEDS = {
     const p = body(have, "radar:pairs"), l = body(have, "radar:loc"), m = body(have, "radar:mix"), c = body(have, "c2");
     return { radar: !!(p || l), pairs: p || { waf: [], ddos: [], bot: [], l3: [] }, origins: l?.origins || [], targets: l?.targets || [], series: body(have, "radar:series") || [],
       industries: m?.industries || [], mitigation: m?.mitigation || [], rules: m?.rules || [], email: m?.email || null,
-      c2: c ? { countries: c.countries, malware: c.malware } : null,
+      c2: c ? { countries: c.countries, malware: c.malware, asns: Array.isArray(c.asns) ? c.asns : [] } : null,
       isc: have.isc?.ok && now - have.isc.ts < 3 * 60 * MIN ? have.isc.body : null };    // pushed hourly; older than 3 h is dropped
   } },
   events: { sources: ["rw", "c2", "urlhaus", "bazaar"], build(have) {

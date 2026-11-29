@@ -86,8 +86,57 @@ test("writes are capped per visitor and per isolate", () => {
 });
 
 test("stats work before any table exists", async () => {
-  const db = { prepare: () => ({ bind: () => ({ all: async () => { throw new Error("D1_ERROR: no such table: trap_hits"); } }) }) };
+  const db = { batch: async () => { throw new Error("D1_ERROR: not allowed"); }, prepare: () => ({ bind: () => ({ all: async () => { throw new Error("D1_ERROR: no such table: trap_hits"); } }) }) };
   const s = await trapStats(db, NOW + 7 * 864e5);
   assert.equal(s.empty, true);
   assert.ok(TRAP_SCHEMA.every((q) => q.startsWith("CREATE TABLE IF NOT EXISTS")));
+});
+
+import { decoyOf, sigmaRules, refreshCt, DECOYS } from "../trap.mjs";
+
+test("decoy hosts are recognised only by their exact first label", () => {
+  assert.equal(decoyOf("vpn-test.albux.dev"), "vpn-test");
+  assert.equal(decoyOf("GRAFANA.albux.dev"), "grafana");
+  assert.equal(decoyOf("fpcafe.albux.dev"), "");
+  assert.equal(decoyOf("albux.dev"), "");
+  assert.equal(decoyOf("evil-vpn-test.albux.dev"), "");
+});
+
+test("decoy home pages are fixed and a sign-in POST is noted without reading the body", async () => {
+  const db = fakeDb(); const seen = [];
+  db.prepare = (q) => ({ q, bind: (...b) => { seen.push([q, b]); return { q, b }; } });
+  const r = new Request("https://vpn-test.albux.dev/", { method: "POST", body: "u=admin&p=hunter2", headers: { "User-Agent": "python-requests/2", "CF-Connecting-IP": "198.51.100.4", "Content-Type": "application/x-www-form-urlencoded" } });
+  const res = await handleTrap({ request: r, env: { TRAP_SECRET: SECRET, DB: db } }, NOW);
+  const body = await res.text();
+  assert.match(body, /Remote access/); assert.ok(!/hunter2|admin/.test(body));
+  assert.ok(!r.bodyUsed, "the form body is never read");
+  assert.ok(seen.some(([q, b]) => q.startsWith("INSERT INTO trap_decoys") && b[0] === "vpn-test"));
+  assert.ok(seen.some(([q, b]) => q.startsWith("INSERT INTO trap_events") && b[1] === "login"));
+  assert.ok(!JSON.stringify(seen).includes("hunter2"));
+});
+
+test("certificate log times are read for decoys only", async () => {
+  const rows = new Map(); const db = { prepare: (q) => ({ all: async () => ({ results: [...rows.keys()].map((host) => ({ host })) }), bind: (...b) => ({ q, b }) }),
+    batch: async (st) => { for (const s of st) if (s.q?.startsWith("INSERT OR IGNORE INTO trap_ct")) rows.set(s.b[0], s.b[1]); } };
+  const fx = async () => new Response(JSON.stringify([{ id: "1", not_before: "2026-11-29T08:00:00Z", dns_names: ["vpn-test.albux.dev", "x.vpn-test.albux.dev"] },
+    { id: "2", not_before: "2026-11-29T09:00:00Z", dns_names: ["fpcafe.albux.dev", "grafana.albux.dev"] }]), { status: 200 });
+  await refreshCt(db, "albux.dev", NOW + 999e6, fx);
+  assert.equal(rows.get("vpn-test"), Date.parse("2026-11-29T08:00:00Z"));
+  assert.equal(rows.get("grafana"), Date.parse("2026-11-29T09:00:00Z"));
+  assert.equal(rows.size, 2);
+  assert.ok(Object.keys(DECOYS).length === 5);
+});
+
+test("Sigma rules are built only from what was caught", async () => {
+  const stats = { paths: [{ path: "/.env" }, { path: "ci: /.git/" }, { path: "WordPress" }], tools: [["zgrab", 9], ["Python scripts", 3]] };
+  const rules = await sigmaRules(stats, [{ kind: "payload", detail: "Log4Shell lookup" }], NOW);
+  const files = rules.map((r) => r.file);
+  assert.ok(files.includes("web_probe_secret_files_contains.yml"));
+  assert.ok(files.includes("web_scanner_user_agents.yml"));
+  assert.ok(files.includes("web_exploit_payloads_in_query.yml"));
+  const secret = rules.find((r) => r.file === "web_probe_secret_files_contains.yml").yaml;
+  assert.match(secret, /cs-uri-stem\|contains:\n {12}- "\/\.env"\n {12}- "\/\.git\/"/);
+  assert.match(secret, /^id: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/m);
+  assert.match(rules.find((r) => r.file === "web_exploit_payloads_in_query.yml").yaml, /"\$\{jndi:"/);
+  assert.ok(!rules.find((r) => r.file === "web_scanner_user_agents.yml").yaml.includes("Python"), "generic script clients aren't turned into rules");
 });

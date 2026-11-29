@@ -18,7 +18,7 @@ You can expect a reply within 7 days. Good-faith research is welcome; please don
 - Anything that makes the site load content from another origin
 
 ## Out of scope
-- The honeypot. Paths such as `/.env`, `/.git/config`, `/.aws/credentials`, `/js/*.map`, `/internal/*` and common admin or CMS paths are deliberate decoys (see `backend/trap.mjs`). The keys they return are canary tokens in a made-up format that work nowhere. Requests to them are counted in aggregate (country, network, tool, no IP addresses) and shown on the Honeypot tab. They are not vulnerabilities, so please don't report them.
+- The honeypot. The hosts `vpn-test.`, `grafana.`, `staging-api.`, `ci.` and `files-backup.albux.dev` are decoys too, and so are paths such as `/.env`, `/.git/config`, `/.aws/credentials`, `/js/*.map`, `/internal/*` and common admin or CMS paths are deliberate decoys (see `backend/trap.mjs`). The keys they return are canary tokens in a made-up format that work nowhere. Requests to them are counted in aggregate (country, network, tool, no IP addresses) and shown on the Honeypot tab. They are not vulnerabilities, so please don't report them.
 - Missing headers already covered by the policy below
 - Issues that need a compromised browser or device
 - Volumetric DoS (Cloudflare handles this)

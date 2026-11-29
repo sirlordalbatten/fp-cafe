@@ -47,7 +47,8 @@ const CLEAN = {
       series: arr(d.series).filter((x) => Array.isArray(x) && isoOk(x[0])).slice(-96).map((x) => [x[0], num(x[1], 0, 0)]),
       industries: named(d.industries), mitigation: named(d.mitigation), rules: named(d.rules),
       email: d.email ? { cats: named(em.cats), malicious: em.malicious === null ? null : num(em.malicious, 0, 0, 100) } : null,
-      c2: d.c2 ? { countries: ccv(obj(d.c2).countries), malware: arr(obj(d.c2).malware).filter((x) => Array.isArray(x) && x.length === 2).slice(0, 10).map((x) => [t(x[0], 40), num(x[1], 0, 0)]) } : null,
+      c2: d.c2 ? { countries: ccv(obj(d.c2).countries), malware: arr(obj(d.c2).malware).filter((x) => Array.isArray(x) && x.length === 2).slice(0, 10).map((x) => [t(x[0], 40), num(x[1], 0, 0)]),
+        asns: arr(obj(d.c2).asns).filter((x) => Number.isInteger(x) && x > 0 && x < 4294967296).slice(0, 2000) } : null,
       isc: d.isc ? { infocon: ["green", "yellow", "orange", "red"].includes(isc.infocon) ? isc.infocon : "", day: t(isc.day, 10), today: num(isc.today, 0, 0),
         ports: arr(isc.ports).filter((x) => Array.isArray(x) && x.length === 2).slice(0, 10).map((x) => [num(x[0], 0, 0, 65535), num(x[1], 0, 0)]) } : null,
     };

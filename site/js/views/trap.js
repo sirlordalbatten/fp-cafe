@@ -1,10 +1,11 @@
 // Honeypot ("The back door"): what probes this site, how far it gets, and whether stolen decoy keys come back.
 // Data comes from /api/trap (counts and labels only, no IP addresses). See backend/trap.mjs for the traps.
-import { $, h, html, put, ext, ago, arr, num, str, fmtNum, visible } from "../core.js";
+import { $, h, html, put, ext, ago, arr, num, str, fmtNum, visible, copyText } from "../core.js";
+import { live } from "../live.js";
 
 const SRC = "https://github.com/sirlordalbatten/fp-cafe/blob/main/backend/trap.mjs";
 const KIND = { secret: "Secret files", scan: "Wordlist scans", vuln: "Vulnerability scans", depth2: "Followed the trail", depth3: "Tried the keys",
-  tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key replays", other: "Other probes" };
+  tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key replays", decoy: "Decoy hosts", other: "Other probes" };
 let data = null, timer = 0;
 const cc = (c) => { try { return c === "??" ? "Unknown" : new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
 
@@ -25,6 +26,7 @@ export async function mount(sec) {
 }
 export function show() { clearInterval(timer); timer = setInterval(() => { if (visible() && location.hash === "#trap") pull(); }, 60e3); }
 export function hide() { clearInterval(timer); }
+export function onLive() { render(); }
 
 async function pull() {
   try {
@@ -90,6 +92,7 @@ function render() {
       h("section.panel", h("div.ph", h("h3", "Tools")), bars(pairs(d.tools))),
       h("section.panel", h("div.ph", h("h3", "Networks")), bars(arr(d.networks).map((x) => [x.name ? str(x.name, 40) : `AS${num(x.asn, 0, 0)}`, num(x.n, 0, 0)]))),
       h("section.panel", h("div.ph", h("h3", "Countries")), bars(pairs(d.countries), cc))),
+    discovery(d), findings(d), sigma(d),
     h("div.tr-grid",
       h("section.panel", h("div.ph", h("h3", "AI agents caught")),
         agents.length ? h("ul.tr-ev", agents.slice(0, 6).map((e) => h("li", h("b", e.detail === "agent posing as a browser" ? "An AI agent posing as a browser" : `An AI agent (${e.detail})`), h("span", ` from ${net(e)}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
@@ -97,4 +100,64 @@ function render() {
       h("section.panel", h("div.ph", h("h3", "Latest catches")),
         events.length ? h("ul.tr-ev", events.slice(0, 8).map((e) => h("li", h("span.tr-tag", KIND[e.kind] || e.kind), h("span", ` ${e.detail}, ${e.tool}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
           : h("p.muted", "Nothing notable yet."))));
+}
+
+// ---------- discovery clock ----------
+function dur(min) { return min == null ? "" : min < 60 ? `${min} min` : min < 2880 ? `${(min / 60).toFixed(min < 600 ? 1 : 0)} h` : `${Math.round(min / 1440)} days`; }
+function discovery(d) {
+  const rows = arr(d.decoys).map((x) => ({ host: str(x.host, 30), title: str(x.title, 40), cert: str(x.cert, 30), first: str(x.first, 30), n: num(x.n, 0, 0), tool: str(x.tool, 40), cc: str(x.cc, 2), lag: x.lagMin == null ? null : num(x.lagMin, 0, 0) }));
+  if (!rows.length) return null;
+  const zone = /\.[a-z]{2,}$/i.test(location.hostname) ? location.hostname.split(".").slice(-2).join(".") : "albux.dev";
+  return h("section.panel", h("div.ph", h("h3", "Discovery clock"), h("span.muted.small", "decoy hosts that exist only in public certificate logs")),
+    h("p.muted.small", "Each name below is linked from nowhere. The only way to find it is to watch Certificate Transparency logs, which record every certificate issued, or to guess. The clock runs from the certificate's start time (it can be backdated by an hour) to the first probe."),
+    h("ol.tr-clock", rows.map((x) => h("li",
+      h("span.tr-host", h("b", `${x.host}.${zone}`), h("span.muted.small", ` ${x.title}`)),
+      x.first ? h("span.tr-found", h("b", x.lag != null ? `found after ${dur(x.lag)}` : "found"), h("span.muted.small", ` by ${x.tool}${x.cc && x.cc !== "??" ? `, ${cc(x.cc)}` : ""} · ${fmtNum(x.n)} probes since`))
+        : h("span.tr-found.muted", x.cert ? `in the logs since ${ago(x.cert)}, no probes yet` : "waiting for its certificate to reach the logs")))));
+}
+// ---------- monthly findings ----------
+function intelShare(d) {
+  const set = new Set(arr(live("map")?.c2?.asns)); if (!set.size) return null;
+  const nets = arr(d.asns).filter((x) => Array.isArray(x)); const total = nets.reduce((a, [, n]) => a + num(n, 0, 0), 0); if (!total) return null;
+  const hit = nets.filter(([a]) => set.has(a)); const n = hit.reduce((a, [, k]) => a + num(k, 0, 0), 0);
+  return { pct: Math.round((n / total) * 100), nets: hit.length };
+}
+function findingLines(d) {
+  const m = d.month || {}; const L = [];
+  const total = num(m.total, 0, 0); if (!total) return L;
+  const kinds = Object.fromEntries(arr(m.kinds).filter(Array.isArray).map(([k, n]) => [str(k, 20), num(n, 0, 0)]));
+  L.push(`${fmtNum(total)} probes from ${fmtNum(num(m.nets, 0, 0))} networks in ${fmtNum(num(m.countries, 0, 0))} countries over the last 30 days.`);
+  const topPath = arr(m.paths)[0], topTool = arr(m.tools)[0];
+  if (topPath) L.push(`Most wanted: ${str(topPath[0], 60)} (${fmtNum(num(topPath[1], 0, 0))} requests). ${kinds.secret ? `${Math.round((kinds.secret / total) * 100)}% of all probes went for secret files.` : ""}`.trim());
+  if (topTool) L.push(`Busiest tool: ${str(topTool[0], 40)}.`);
+  const found = arr(d.decoys).filter((x) => x.lagMin != null).map((x) => [str(x.host, 30), num(x.lagMin, 0, 0)]).sort((a, b) => a[1] - b[1]);
+  if (found.length) L.push(`Fastest discovery: ${found[0][0]} was probed ${dur(found[0][1])} after its certificate appeared in public logs.`);
+  const rep = arr(m.replays).filter(Array.isArray);
+  if (rep.length) { const lags = rep.map((r) => num(r[1], 0, 0)).sort((a, b) => a - b); const other = rep.filter((r) => !r[2]).length;
+    L.push(`${rep.length} stolen canary key${rep.length > 1 ? "s were" : " was"} tried. Median time from theft to use: ${dur(lags[Math.floor(lags.length / 2)])}. ${other ? `${other} came back from a different network than the one that took ${other > 1 ? "them" : "it"}.` : "All came back from the same network."}`); }
+  else L.push("No stolen canary key has been tried yet.");
+  const tw = num(m.tripwires, 0, 0); L.push(tw ? `${tw} AI agent${tw > 1 ? "s" : ""} read the hidden instruction and acted on it.` : "No AI agent has taken the bait meant for language models yet.");
+  const pay = arr(m.payloads).map((x) => str(x, 40)).filter(Boolean); if (pay.length) L.push(`Exploit attempts seen: ${pay.join(", ")}.`);
+  const lg = num(m.logins, 0, 0); if (lg) L.push(`${lg} sign-in attempt${lg > 1 ? "s" : ""} on the decoy login pages (passwords are never read or stored).`);
+  const ix = intelShare(d); if (ix) L.push(`${ix.pct}% of probes came from ${ix.nets} network${ix.nets === 1 ? "" : "s"} that also host botnet C2 servers listed by abuse.ch Feodo Tracker (same network, not necessarily the same machines).`);
+  return L;
+}
+function findings(d) {
+  const L = findingLines(d); if (!L.length) return null;
+  const md = ["# Honeypot findings, last 30 days", "", ...L.map((l) => `- ${l}`), "", `Source: ${location.origin}/#trap`, ""].join("\n");
+  return h("section.panel.tr-find", h("div.ph", h("h3", "Findings, last 30 days"), h("button.btn.ghost.sm", { type: "button", onclick: () => copyText(md, "Findings copied as Markdown") }, "Copy")),
+    h("ul.tr-ev", L.map((l) => h("li", l))));
+}
+// ---------- Sigma rules ----------
+function save(name, body) {
+  const a = h("a", { download: name }); a.setAttribute("href", URL.createObjectURL(new Blob([body], { type: "text/yaml" })));   // blob: URL we just made ourselves
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+function sigma(d) {
+  const rules = arr(d.sigma).map((r) => ({ title: str(r.title, 120), file: str(r.file, 60).replace(/[^\w.-]/g, "_"), yaml: str(r.yaml, 6000) })).filter((r) => r.yaml);
+  if (!rules.length) return null;
+  return h("section.panel", { id: "trSigma" }, h("div.ph", h("h3", "Detection rules from these catches"), h("button.btn.ghost.sm", { type: "button", onclick: () => save("fpcafe-honeypot-sigma.yml", rules.map((r) => r.yaml).join("---\n")) }, "Download all")),
+    h("p.muted.small", "Sigma rules for web server logs, rebuilt every minute from what the traps actually saw. Convert them for Splunk, Sentinel, Elastic or Google SecOps with sigma-cli, then test them on your own logs before you turn them on."),
+    h("div.tr-sig", rules.map((r) => h("details", h("summary", h("b", r.title), h("span.muted.small", ` ${r.file}`)), h("pre.tr-yaml", r.yaml),
+      h("div.row", h("button.btn.sm", { type: "button", onclick: () => copyText(r.yaml, "Rule copied") }, "Copy"), h("button.btn.ghost.sm", { type: "button", onclick: () => save(r.file, r.yaml) }, "Download"))))));
 }

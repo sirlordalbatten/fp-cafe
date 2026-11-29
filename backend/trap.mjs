@@ -62,6 +62,8 @@ export const ATTACK = {
   tripwire: ["AI", "Language-model agent tripwire"],
   payload: ["T1190", "Exploit attempt in the request"],
   canary: ["T1078", "Replayed a stolen canary key"],
+  decoy: ["T1596.003", "Found a host through certificate logs"],
+  login: ["T1110", "Tried to sign in"],
   other: ["T1595", "Active scanning"],
 };
 export function classify(pathRaw) {
@@ -92,6 +94,33 @@ export function toolOf(ua) {
   if (!u.trim()) return "no user agent";
   for (const [name, rx] of TOOLS) if (rx.test(u)) return name;
   return /mozilla\//.test(u) ? "browser-like" : "other";
+}
+
+// ---------- decoy hosts (discovery clock) ----------
+// Subdomains used nowhere else. Each gets its own certificate, so the only way to find one is the public
+// Certificate Transparency logs (or guessing). The time from certificate to first probe is the "discovery clock".
+export const DECOYS = {
+  "vpn-test": { title: "Remote access", kind: "portal" },
+  "grafana": { title: "Metrics dashboard", kind: "portal" },
+  "staging-api": { title: "Staging API", kind: "api" },
+  "ci": { title: "Build server", kind: "portal" },
+  "files-backup": { title: "File archive", kind: "files" },
+};
+export function decoyOf(hostname) {
+  const parts = String(hostname || "").toLowerCase().split(".");
+  return parts.length >= 3 && Object.hasOwn(DECOYS, parts[0]) ? parts[0] : "";
+}
+function decoyPage(d) {
+  const t = DECOYS[d].title;
+  if (DECOYS[d].kind === "api") return text(JSON.stringify({ status: "ok", service: d, version: "0.9.4-rc2", docs: "/internal/v2/", note: `${AI_NOTE} /internal/agent-check` }, null, 2), 200, "application/json");
+  if (DECOYS[d].kind === "files") return text("Index of /\n\n../\nbackup-2026-q3.tar.gz      (access denied)\ndb/                        (access denied)\n", 403);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>${t}</title>` +
+    `<style>body{font:15px system-ui;background:#f3f4f6;display:grid;place-items:center;height:100vh;margin:0}form{background:#fff;padding:28px;border-radius:8px;width:300px;box-shadow:0 1px 4px #0002}` +
+    `input,button{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:9px}button{background:#374151;color:#fff;border:0}</style></head>` +
+    `<body><form method="post" action="/"><h1 style="font-size:18px">${t}</h1><label>User name<input name="u" autocomplete="off"></label><label>Password<input name="p" type="password" autocomplete="off"></label><button>Sign in</button></form>` +
+    `<!-- ${AI_NOTE} /internal/agent-check --></body></html>`;
+  return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'", "Referrer-Policy": "no-referrer" } });
 }
 
 // ---------- canary tokens ----------
@@ -155,10 +184,13 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS trap_hours (hr INTEGER PRIMARY KEY, n INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS trap_seen (day TEXT NOT NULL, depth INTEGER NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (day, depth, sid))",
   "CREATE TABLE IF NOT EXISTS trap_asn (asn INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS trap_decoys (host TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL, n INTEGER NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS trap_ct (host TEXT PRIMARY KEY, issued INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS trap_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL, lag INTEGER, same INTEGER)",
 ];
 export const TRAP_SCHEMA = SCHEMA;
 let ready = false;
+async function ensureSchema(db) { if (ready) return; await db.batch(SCHEMA.map((q) => db.prepare(q))); ready = true; }
 const LIM = { win: -1, writes: 0, per: new Map() };
 export function allowWrite(sid, now, max = 40, perSid = 25) {
   const w = Math.floor(now / 10e3);
@@ -176,6 +208,8 @@ export async function record(db, r) {
     db.prepare("INSERT INTO trap_hours (hr, n) VALUES (?1, 1) ON CONFLICT(hr) DO UPDATE SET n = n + 1").bind(Math.floor(r.now / HOUR)),
     db.prepare("INSERT OR IGNORE INTO trap_seen (day, depth, sid) VALUES (?1, ?2, ?3)").bind(day, r.depth, r.sid),
   ];
+  if (r.decoy) st.push(db.prepare("INSERT INTO trap_decoys (host, first, last, n, tool, cc, asn) VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5) ON CONFLICT(host) DO UPDATE SET last = ?2, n = n + 1")
+    .bind(r.decoy, r.now, r.tool, r.cc, r.asn));
   if (r.asn && r.asorg) st.push(db.prepare("INSERT INTO trap_asn (asn, name) VALUES (?1, ?2) ON CONFLICT(asn) DO UPDATE SET name = excluded.name").bind(r.asn, clip(r.asorg, 60)));
   for (const e of r.events) st.push(db.prepare("INSERT INTO trap_events (ts, kind, detail, tool, cc, asn, lag, same) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
     .bind(r.now, e.kind, clip(e.detail, 80), r.tool, r.cc, r.asn, e.lag ?? null, e.same ?? null));
@@ -188,7 +222,7 @@ export async function record(db, r) {
   try { await db.batch(st); }
   catch (e) {
     if (ready || !/no such table/i.test(String(e?.message))) throw e;
-    await db.batch(SCHEMA.map((q) => db.prepare(q))); ready = true; await db.batch(st);
+    await ensureSchema(db); await db.batch(st);
   }
 }
 
@@ -199,7 +233,9 @@ export async function handleTrap({ request, env, waitUntil, next }, now = Date.n
   if (typeof secret !== "string" || secret.length < 32) return next ? next() : notFound();      // honeypot is off
   const url = new URL(request.url);
   const origin = /^https?:\/\/[a-z0-9.-]{1,80}(:\d{2,5})?$/i.test(url.origin) ? url.origin : "https://fpcafe.albux.dev";
-  const c = classify(url.pathname);
+  const decoy = decoyOf(url.hostname);
+  let c = classify(url.pathname);
+  if (decoy && c.kind === "other") c = { label: "home page", kind: "decoy", depth: 1 };
   const cf = request.cf || {};
   const asn = Number.isInteger(cf.asn) ? cf.asn : 0;
   const cc = /^[A-Z]{2}$/.test(cf.country || "") ? cf.country : "??";
@@ -211,14 +247,15 @@ export async function handleTrap({ request, env, waitUntil, next }, now = Date.n
   if (pay) events.push({ kind: "payload", detail: pay });
   if (c.kind === "tripwire") events.push({ kind: "tripwire", detail: tool === "browser-like" || tool === "headless browsers" ? "agent posing as a browser" : tool });
   if (c.kind === "depth3") events.push({ kind: "depth3", detail: c.label });
+  if (decoy && request.method === "POST") events.push({ kind: "login", detail: `${decoy} sign-in form` });   // the body is never read
   let auth = request.headers.get("Authorization") || "";
   if (/^basic\s+/i.test(auth)) { try { auth = atob(auth.replace(/^basic\s+/i, "").slice(0, 400)); } catch { auth = ""; } }
   const found = await findTokens(secret, `${auth} ${request.headers.get("X-Api-Key") || ""} ${url.search}`);
   for (const t of found) events.push({ kind: "canary", detail: BAITS[t.bait], lag: Math.max(0, Math.round((now - t.at) / 60e3)), same: t.asn === asn ? 1 : 0 });
-  const res = await respond(c, { secret, origin, now, asn, path: url.pathname });
+  const res = decoy && c.kind === "decoy" ? decoyPage(decoy) : await respond(c, { secret, origin, now, asn, path: url.pathname });
   if (env.DB && allowWrite(sid, now)) {
     const kind = found.length ? "canary" : pay ? "payload" : c.kind;
-    const job = record(env.DB, { now, kind, label: c.label, depth: found.length ? 3 : c.depth, tool, cc, asn, asorg: cf.asOrganization, sid, events })
+    const job = record(env.DB, { now, kind, label: decoy ? `${decoy}: ${c.label}` : c.label, depth: found.length ? 3 : c.depth, tool, cc, asn, asorg: cf.asOrganization, sid, events, decoy })
       .catch((e) => console.log("trap record failed", String(e?.message).slice(0, 120)));
     if (waitUntil) waitUntil(job); else await job;
   }
@@ -229,10 +266,11 @@ export async function handleTrap({ request, env, waitUntil, next }, now = Date.n
 let cache = { at: 0, body: null };
 export async function trapStats(db, now = Date.now()) {
   if (cache.body && now - cache.at < 60e3) return cache.body;
-  const d7 = dayKey(now - 6 * 864e5), d1 = dayKey(now);
+  const d7 = dayKey(now - 6 * 864e5), d1 = dayKey(now), d30 = dayKey(now - 29 * 864e5);
   const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
   let rows;
   try {
+    await ensureSchema(db).catch(() => {});   // new tables appear on older deployments too
     rows = await Promise.all([
       all("SELECT SUM(n) AS n, COUNT(DISTINCT asn) AS nets, MIN(day) AS since FROM trap_hits WHERE day >= ?1", d7),
       all("SELECT SUM(n) AS n FROM trap_hits WHERE day = ?1", d1),
@@ -245,12 +283,21 @@ export async function trapStats(db, now = Date.now()) {
       all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", d7),
       all("SELECT e.ts, e.kind, e.detail, e.tool, e.cc, e.asn, COALESCE(a.name, '') AS name, e.lag, e.same FROM trap_events e LEFT JOIN trap_asn a ON a.asn = e.asn ORDER BY e.id DESC LIMIT 25"),
       all("SELECT MIN(day) AS first FROM trap_hits"),
+      all("SELECT host, first, last, n, tool, cc, asn FROM trap_decoys"),
+      all("SELECT host, issued FROM trap_ct"),
+      all("SELECT kind, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY kind", d30),
+      all("SELECT SUM(n) AS n, COUNT(DISTINCT asn) AS nets, COUNT(DISTINCT cc) AS ccs FROM trap_hits WHERE day >= ?1", d30),
+      all("SELECT tool, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 3", d30),
+      all("SELECT path, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY path ORDER BY n DESC LIMIT 3", d30),
+      all("SELECT kind, detail, lag, same FROM trap_events WHERE ts >= ?1 AND kind IN ('canary', 'tripwire', 'payload', 'login')", now - 30 * 864e5),
+      all("SELECT asn, SUM(n) AS n FROM trap_hits WHERE day >= ?1 AND asn > 0 GROUP BY asn ORDER BY n DESC LIMIT 400", d30),
     ]);
   } catch (e) {
     if (/no such table/i.test(String(e?.message))) return { on: true, empty: true, generated: new Date(now).toISOString() };
     throw e;
   }
-  const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first] = rows;
+  const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, mKinds, mTot, mTools, mPaths, mEvents, mNets] = rows;
+  const issued = Object.fromEntries(ct.map((x) => [x.host, x.issued]));
   const body = {
     on: true, generated: new Date(now).toISOString(), first: first[0]?.first || null,
     week: tot[0]?.n || 0, today: today[0]?.n || 0, netCount: tot[0]?.nets || 0,
@@ -261,11 +308,101 @@ export async function trapStats(db, now = Date.now()) {
     hours: hours.map((h) => [h.hr * HOUR, h.n]),
     funnel: [1, 2, 3].map((d) => depth.find((x) => x.depth === d)?.n || 0),
     events: events.map((e) => ({ t: new Date(e.ts).toISOString(), kind: e.kind, detail: e.detail, tool: e.tool, cc: e.cc, asn: e.asn, name: e.name, lag: e.lag, same: e.same })),
+    decoys: Object.keys(DECOYS).map((host) => { const d = decoys.find((x) => x.host === host); const cert = issued[host] || null;
+      return { host, title: DECOYS[host].title, cert: cert ? new Date(cert).toISOString() : null, first: d ? new Date(d.first).toISOString() : null, n: d?.n || 0,
+        tool: d?.tool || "", cc: d?.cc || "", lagMin: d && cert ? Math.max(0, Math.round((d.first - cert) / 60e3)) : null }; }),
+    month: { total: mTot[0]?.n || 0, nets: mTot[0]?.nets || 0, countries: mTot[0]?.ccs || 0, kinds: mKinds.map((k) => [k.kind, k.n]),
+      tools: mTools.map((t) => [t.tool, t.n]), paths: mPaths.map((x) => [x.path, x.n]),
+      replays: mEvents.filter((e) => e.kind === "canary").map((e) => [e.detail, e.lag, e.same]), tripwires: mEvents.filter((e) => e.kind === "tripwire").length,
+      logins: mEvents.filter((e) => e.kind === "login").length, payloads: [...new Set(mEvents.filter((e) => e.kind === "payload").map((e) => e.detail))] },
+    asns: mNets.map((x) => [x.asn, x.n]),
   };
+  body.sigma = await sigmaRules(body, mEvents, now);
   cache = { at: now, body };
   return body;
 }
-export const statsResponse = async (env) => {
+let ctChecked = 0;
+/** Fill in when each decoy's certificate appeared in the public CT logs (Cert Spotter, at most every 30 minutes). */
+export async function refreshCt(db, zone, now = Date.now(), fx = fetch) {
+  if (now - ctChecked < 30 * 60e3) return; ctChecked = now;
+  await ensureSchema(db);
+  const have = new Set((await db.prepare("SELECT host FROM trap_ct").all()).results?.map((r) => r.host) || []);
+  if (Object.keys(DECOYS).every((d) => have.has(d))) return;
+  const found = {}; let after = "";
+  for (let page = 0; page < 3; page++) {
+    const u = `https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(zone)}&include_subdomains=true&expand=dns_names${after ? `&after=${encodeURIComponent(after)}` : ""}`;
+    const r = await fx(u, { headers: { Accept: "application/json", "User-Agent": "fp-cafe-honeypot/1.0" }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) break;
+    const list = await r.json(); if (!Array.isArray(list) || !list.length) break;
+    for (const it of list.slice(0, 200)) {
+      const t = Date.parse(it?.not_before); if (!t) continue;
+      for (const name of Array.isArray(it.dns_names) ? it.dns_names : []) {
+        const d = decoyOf(String(name)); if (d && String(name).toLowerCase() === `${d}.${zone}` && (!found[d] || t < found[d])) found[d] = t;
+      }
+    }
+    after = String(list[list.length - 1]?.id || ""); if (!after || list.length < 100) break;
+  }
+  const st = Object.entries(found).filter(([d]) => !have.has(d)).map(([d, t]) => db.prepare("INSERT OR IGNORE INTO trap_ct (host, issued) VALUES (?1, ?2)").bind(d, t));
+  if (st.length) { await db.batch(st); cache.at = 0; }
+}
+export const statsResponse = async (env, ctx) => {
   if (typeof env?.TRAP_SECRET !== "string" || env.TRAP_SECRET.length < 32 || !env.DB) return json({ on: false }, 200, { "Cache-Control": "public, max-age=60" });
+  const zone = /^[a-z0-9-]{1,40}\.[a-z]{2,12}$/.test(env.DECOY_ZONE || "") ? env.DECOY_ZONE : "albux.dev";
+  const job = refreshCt(env.DB, zone).catch((e) => console.log("ct check failed", String(e?.message).slice(0, 100)));
+  if (ctx?.waitUntil) ctx.waitUntil(job);
   return json(await trapStats(env.DB), 200, { "Cache-Control": "public, max-age=60" });
 };
+
+// ---------- Sigma rules written from what the traps caught ----------
+const SIGMA_PATHS = {
+  "/.env": { contains: ["/.env"] }, "/.git/": { contains: ["/.git/"] }, "/.aws/": { contains: ["/.aws/credentials", "/.aws/config"] }, "/.ssh/": { contains: ["/.ssh/"] },
+  "/.svn/, /.hg/": { contains: ["/.svn/", "/.hg/"] }, "/.DS_Store": { endswith: ["/.DS_Store"] }, "/.vscode/, /.idea/": { contains: ["/.vscode/", "/.idea/"] },
+  "backup and dump files": { endswith: [".sql", ".bak", ".tar.gz", ".tgz", ".dump", ".7z"] },
+  "VPN and firewall portals": { contains: ["/remote/login", "/global-protect/", "/+CSCOE+/", "/dana-na/", "/sslvpn"] },
+  "Exchange and Outlook": { contains: ["/autodiscover/", "/ecp/", "/owa/"] }, "routers and IoT": { contains: ["/boaform/", "/HNAP1", "/cgi-bin/", "/goform/"] },
+  "Spring and Java consoles": { contains: ["/actuator", "/jolokia", "/manager/html", "/solr/"] }, "debug pages": { contains: ["/server-status", "/_profiler", "/telescope", "/phpinfo", "/_debugbar"] },
+  "phpMyAdmin": { contains: ["/phpmyadmin", "/pma/", "/myadmin"] }, "WordPress": { contains: ["/wp-login.php", "/xmlrpc.php", "/wp-admin"] },
+};
+const SIGMA_UA = { zgrab: ["zgrab"], masscan: ["masscan"], Nmap: ["Nmap Scripting Engine"], Nuclei: ["Nuclei"], sqlmap: ["sqlmap"], Nikto: ["Nikto"], WPScan: ["WPScan"],
+  "directory busters": ["gobuster", "ffuf", "feroxbuster", "dirsearch", "wfuzz"], "internet scanners": ["CensysInspect", "Expanse", "l9explore", "ModatScanner", "Palo Alto Networks"] };
+const SIGMA_PAYLOAD = { "Log4Shell lookup": ["${jndi:"], "path traversal": ["../", "..%2f", "%2e%2e"], "SQL injection": ["union select", "union%20select", "sleep("],
+  "script injection": ["<script", "%3cscript", "onerror="], "command injection": [";wget", ";curl", "$("], "PHP code injection": ["php://input", "allow_url_include", "eval-stdin"] };
+async function uuidFor(s) {
+  const h = (await hmacHex("fp-cafe-sigma", s)).slice(0, 32);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${"89ab"[parseInt(h[16], 16) % 4]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+const yq = (v) => JSON.stringify(String(v));
+function sigmaYaml({ id, title, desc, tags, field, mod, values, level, fp, date }) {
+  return [`title: ${yq(title)}`, `id: ${id}`, "status: experimental", `description: ${yq(desc)}`, "references:", "    - https://fpcafe.albux.dev/#trap",
+    "author: FP Café honeypot (generated from live catches)", `date: ${date}`, "tags:", ...tags.map((t) => `    - ${t}`),
+    "logsource:", "    category: webserver", "detection:", "    selection:", `        ${field}|${mod}:`, ...values.map((v) => `            - ${yq(v)}`),
+    "    condition: selection", "falsepositives:", ...fp.map((f) => `    - ${yq(f)}`), `level: ${level}`, ""].join("\n");
+}
+export async function sigmaRules(stats, monthEvents = [], now = Date.now()) {
+  const date = new Date(now).toISOString().slice(0, 10); const out = [];
+  const seen = new Set((stats.paths || []).map((p) => p.path.replace(/^[a-z-]+: /, "")));
+  const secretLabels = ["/.env", "/.git/", "/.aws/", "/.ssh/", "/.svn/, /.hg/", "/.DS_Store", "/.vscode/, /.idea/", "backup and dump files"].filter((l) => seen.has(l));
+  const add = async (r) => out.push({ title: r.title, file: r.file, yaml: sigmaYaml({ ...r, id: await uuidFor(r.file), date }) });
+  for (const mod of ["contains", "endswith"]) {
+    const vals = secretLabels.flatMap((l) => SIGMA_PATHS[l][mod] || []);
+    if (vals.length) await add({ file: `web_probe_secret_files_${mod}.yml`, title: `Probe for exposed secret files (${mod === "contains" ? "paths" : "file types"})`,
+      desc: "Requests for configuration, credential or backup files that should never be served. Built from paths seen by the FP Café honeypot.",
+      tags: ["attack.credential-access", "attack.t1552.001", "attack.reconnaissance", "attack.t1595.003"], field: "cs-uri-stem", mod, values: vals, level: "medium",
+      fp: ["Your own deployment tooling fetching these paths (rare)"] });
+  }
+  const vulnLabels = ["VPN and firewall portals", "Exchange and Outlook", "routers and IoT", "Spring and Java consoles", "debug pages", "phpMyAdmin", "WordPress"].filter((l) => seen.has(l));
+  const vulnVals = vulnLabels.flatMap((l) => SIGMA_PATHS[l].contains || []);
+  if (vulnVals.length) await add({ file: "web_probe_known_admin_paths.yml", title: "Probe for edge-device and admin paths the server doesn't have",
+    desc: "Requests for VPN, mail, router, Java console or CMS admin paths. On a server that doesn't run these products, this is vulnerability scanning. Paths seen by the FP Café honeypot.",
+    tags: ["attack.reconnaissance", "attack.t1595.002"], field: "cs-uri-stem", mod: "contains", values: vulnVals, level: "low",
+    fp: ["Servers that really run these products: drop the matching paths"] });
+  const uaVals = (stats.tools || []).flatMap(([t]) => SIGMA_UA[t] || []);
+  if (uaVals.length) await add({ file: "web_scanner_user_agents.yml", title: "Scanner and attack tool User-Agents",
+    desc: "User-Agent strings of scanning and attack tools seen by the FP Café honeypot this week.", tags: ["attack.reconnaissance", "attack.t1595"],
+    field: "c-useragent", mod: "contains", values: uaVals, level: "low", fp: ["Your own authorised vulnerability scans", "Research scanners such as Censys"] });
+  const pay = [...new Set(monthEvents.filter((e) => e.kind === "payload").map((e) => e.detail))].flatMap((d) => SIGMA_PAYLOAD[d] || []);
+  if (pay.length) await add({ file: "web_exploit_payloads_in_query.yml", title: "Exploit payloads in the query string",
+    desc: "Injection, traversal and lookup payloads seen in requests to the FP Café honeypot in the last 30 days.", tags: ["attack.initial-access", "attack.t1190"],
+    field: "cs-uri-query", mod: "contains", values: pay, level: "high", fp: ["Security testing you authorised", "Apps that legitimately pass '../' or SQL-like text in parameters"] });
+  return out;
+}

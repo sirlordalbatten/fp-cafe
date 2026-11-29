@@ -904,3 +904,14 @@ p.cert-by{margin:0 0 4px}
 .au-runs{display:flex;align-items:center;gap:6px}.au-runs input{width:90px;padding:4px 8px}
 .au-runs input.search{width:76px;flex:none;min-width:0}
 .au-runs span,.au-plan li>b{white-space:nowrap}
+/* v6.8: discovery clock, findings, Sigma */
+.tr-clock{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.tr-clock li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:10px;align-items:baseline;padding:8px 10px;background:#0D1530;border:1px solid #1E2A4C;border-radius:9px}
+.tr-host b{font-family:var(--mono,monospace);font-size:13.5px;overflow-wrap:anywhere}
+.tr-found b{color:#FFC870}
+@media (max-width:640px){.tr-clock li{grid-template-columns:1fr}}
+.tr-find li{padding-left:2px}
+.tr-sig{display:flex;flex-direction:column;gap:8px}
+.tr-sig details{background:#0D1530;border:1px solid #1E2A4C;border-radius:9px;padding:8px 12px}
+.tr-sig summary{cursor:pointer}
+.tr-yaml{white-space:pre;overflow:auto;max-height:340px;font-size:12.5px;background:#08101F;border-radius:8px;padding:10px;margin:8px 0}

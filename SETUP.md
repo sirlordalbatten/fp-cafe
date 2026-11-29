@@ -99,6 +99,22 @@ curl -s https://fpcafe.albux.dev/api/trap | head -c 200   # {"on":true,...}
 ```
 Leave **Bot Fight Mode** off: on the Free plan it can't make exceptions and would challenge the GitHub jobs. In **AI Crawl Control**, block Training and Agent and allow Search.
 
+### Decoy subdomains (discovery clock)
+Five hosts that are linked from nowhere: `vpn-test`, `grafana`, `staging-api`, `ci` and `files-backup` under `albux.dev`. A small Worker in `decoy-worker/` serves them with the same trap code and database. Each gets its own certificate, so the only way to find them is the public certificate logs.
+
+1. **Database ID.** **Storage & Databases → D1 → fpcafe**, copy the **Database ID**. Paste it into `decoy-worker/wrangler.toml` in place of `PASTE-YOUR-D1-DATABASE-ID-HERE`, commit and push. The ID isn't a secret.
+2. **Create the Worker from the repo.** **Workers & Pages → Create → Import a repository**, pick `fp-cafe`, then:
+   * Project name: `albux-decoys`
+   * Build command: leave empty
+   * Deploy command: `npx wrangler deploy`
+   * Advanced → Root directory: `decoy-worker`
+
+   Deploy. Wrangler creates the five custom domains, their DNS records and certificates. If the build log says it can't create a custom domain, open the Worker → **Settings → Domains & Routes → Add → Custom domain** and add the five names by hand.
+3. **The secret.** Worker → **Settings → Variables and Secrets → Add → Secret** `TRAP_SECRET`, with the **same value** as on the Pages project, so keys handed out on a decoy can be checked on the main site. Cloudflare can't show a saved secret, so if you didn't keep it, make a new one and set it on both (then **Retry deployment** on Pages).
+4. **Check:** `curl -s https://vpn-test.albux.dev/ | head -3` shows a sign-in page. The Honeypot tab's **Discovery clock** fills in once each certificate reaches the logs (usually within an hour) and each host gets its first probe.
+
+The clock reads certificate times from Cert Spotter's public API at most every 30 minutes. Set the Pages variable `DECOY_ZONE` only if your domain isn't `albux.dev`.
+
 ## 5. Branch protection with data commits
 The data job pushes to `main`. The `protect-main` ruleset (restrict deletions, block force pushes) allows that. If you later turn on **Require a pull request** or **Require status checks**, add **GitHub Actions** to the ruleset's bypass list, or the refresh will stop.
 

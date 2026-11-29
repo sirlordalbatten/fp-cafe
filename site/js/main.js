@@ -91,7 +91,7 @@ async function liveData() {
 // Fast lane: each page names the live feeds it shows. While the tab is visible they are polled every
 // one to five minutes; the server caches upstream sources, so this never hammers the original sites.
 const VIEW_FEEDS = { lounge: ["map", "events", "cves"], underattack: ["events", "news", "cves"], desk: ["cves"], brew: ["news", "events", "cves"], menu: ["cves"],
-  malware: ["events", "news"], phishsim: ["news"], automate: ["cves", "events", "map", "news"], ai: ["ai"], detect: ["detect", "soc"], playbook: ["soc", "cves"], shift: ["cves", "news"], toolbox: ["cves"], me: ["news"] };
+  malware: ["events", "news"], phishsim: ["news"], automate: ["cves", "events", "map", "news"], trap: ["map"], ai: ["ai"], detect: ["detect", "soc"], playbook: ["soc", "cves"], shift: ["cves", "news"], toolbox: ["cves"], me: ["news"] };
 const EVERY = { map: 90e3, events: 90e3, cves: 150e3, news: 150e3, soc: 300e3, ai: 240e3, detect: 300e3 };
 const lastPull = {};
 let pulling = false;

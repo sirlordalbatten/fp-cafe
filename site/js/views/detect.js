@@ -15,6 +15,7 @@ export async function mount(sec) {
   lang = SIEM_LANG[profile().siem] || "all";
   html(sec, `<div class="vh"><h1>Detection lab</h1><p>The newest detections from SigmaHQ, Splunk, Microsoft Sentinel and Google SecOps, with rule changes shown live as they merge upstream, plus curated playbooks with triage and tuning notes. Test on historical data before you enable anything.</p></div>
   <p class="muted small" id="detStatus"></p>
+  <p class="small det-hp">New: Sigma rules written from what this site's own honeypot catches. <a class="link" href="#trap">See them on the Honeypot tab</a>.</p>
   <section class="panel livep"><div class="ph"><h3>Just merged upstream</h3><span class="muted small" id="detLiveUpd"></span></div><ol class="evlist" id="detLive"></ol></section>
   <div class="seg tabs" id="dsrc"><button data-s="live" class="on">Fresh from upstream</button><button data-s="curated">Curated playbooks</button></div>
   <div class="filters"><input class="search" id="dlq" type="search" placeholder="Search: lsass, kerberos, T1053, okta" aria-label="Search detections">

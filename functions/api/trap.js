@@ -2,4 +2,4 @@
 import { guard } from "../../backend/core.mjs";
 import { statsResponse } from "../../backend/trap.mjs";
 
-export const onRequestGet = ({ request, env }) => guard(() => statsResponse(env), request, env);
+export const onRequestGet = ({ request, env, waitUntil }) => guard(() => statsResponse(env, { waitUntil }), request, env);
