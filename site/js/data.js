@@ -91,6 +91,15 @@ const CLEAN = {
         tips: arr(c.tips).map((x) => t(x, 160)).slice(0, 4), u: c.u, ok: c.ok !== false })).slice(0, 80),
       news: arr(d.news).map((i) => ({ t: t(i?.t, 200), u: url(i?.u), s: t(i?.s, 60), d: isoOk(i?.d) || "" })).filter((i) => i.u).slice(0, 12) };
   },
+  grc(d) {
+    const K = ["standard", "framework", "law", "guide"], R = ["global", "us", "eu", "uk", "sg", "au"];
+    const news = (l) => arr(l).map((i) => ({ t: t(i?.t, 200), u: url(i?.u), s: t(i?.s, 60), d: isoOk(i?.d) || "" })).filter((i) => i.t && i.u).slice(0, 12);
+    return { generated: isoOk(d.generated), checked: isoOk(d.checked), status: cleanStatus(d.status),
+      items: arr(d.items).filter((c) => K.includes(c?.kind) && R.includes(c.region) && url(c.u)).map((c) => ({
+        id: t(c.id, 20), n: t(c.n, 80), by: t(c.by, 60), kind: c.kind, region: c.region, for: t(c.for, 200), what: t(c.what, 260),
+        ideas: arr(c.ideas).map((x) => t(x, 200)).slice(0, 4), soc: t(c.soc, 220), u: c.u, ok: c.ok !== false })).slice(0, 80),
+      news: news(d.news), enforcement: news(d.enforcement) };
+  },
   advisories(d) {
     const SEV = ["critical", "high", "medium", "low", "unknown"];
     return { generated: isoOk(d.generated), status: cleanStatus(d.status),

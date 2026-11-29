@@ -380,6 +380,29 @@ class ThreatMapAndCerts(unittest.TestCase):
         self.assertEqual(d2["checked"], d["checked"])
 
 
+    def test_grc_from_yaml_news_split_and_weekly_recheck(self):
+        mk = lambda t, u, d="2026-11-20T00:00:00Z": {"t": t, "u": u, "s": "X", "d": d, "x": "", "g": []}  # noqa: E731
+        news = [mk("Regulator fines retailer over data breach", "https://example.com/f"),
+                mk("NIST publishes new guidance on incident response", "https://example.com/n"),
+                mk("New Sliver C2 framework variant spotted", "https://example.com/c2"),
+                mk("Regulator fines retailer over data breach", "https://example.com/f")]
+        with mock.patch.object(R, "link_ok", side_effect=lambda u: "pdpc" not in u):
+            d = R.build_grc({}, news)
+        R.validate("grc", d)
+        self.assertGreater(len(d["items"]), 20)
+        pdpa = next(c for c in d["items"] if c["id"] == "pdpa")
+        self.assertFalse(pdpa["ok"])
+        self.assertEqual(pdpa["u"], "https://www.pdpc.gov.sg/")
+        self.assertEqual([n["u"] for n in d["enforcement"]], ["https://example.com/f"])
+        self.assertEqual([n["u"] for n in d["news"]], ["https://example.com/n"])
+        with mock.patch.object(R, "link_ok", side_effect=AssertionError("should not recheck within a week")):
+            d2 = R.build_grc(d, [])
+        self.assertEqual(d2["checked"], d["checked"])
+        bad = {**d, "items": [{**d["items"][0], "kind": "rumour"}]}
+        with self.assertRaises(R.Invalid):
+            R.validate("grc", bad)
+
+
 class AdvisoriesContactsGov(unittest.TestCase):
     def test_advisories_sanitised_and_deduped(self):
         row = {"ghsa_id": "GHSA-c2fg-hjmp-qrvw", "cve_id": "CVE-2026-1234", "summary": "RCE in <b>loader</b>", "severity": "critical",

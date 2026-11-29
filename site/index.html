@@ -90,6 +90,8 @@
   <symbol id="i-news" viewBox="0 0 24 24"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2"/><path d="M7 9h7M7 12h7M7 15h4"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
   <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12l6-5"/></symbol>
+  <symbol id="i-scale" viewBox="0 0 24 24"><path d="M12 4v16M8 20h8M5 7h14"/><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"/><circle cx="12" cy="4" r="1" class="f"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></symbol>
 </svg>
 <canvas id="sky" aria-hidden="true"></canvas>
@@ -108,6 +110,7 @@
     <a href="#detect" data-v="detect"><svg class="ic"><use href="#i-detect"/></svg>Detection lab</a>
     <a href="#toolbox" data-v="toolbox"><svg class="ic"><use href="#i-wrench"/></svg>Toolbox</a>
     <a href="#automate" data-v="automate"><svg class="ic"><use href="#i-auto"/></svg>Automation lab</a>
+    <a href="#grc" data-v="grc"><svg class="ic"><use href="#i-scale"/></svg>Risk &amp; compliance</a>
     <a href="#playbook" data-v="playbook"><svg class="ic"><use href="#i-book"/></svg>SOC playbook</a>
     <a href="#phishsim" data-v="phishsim"><svg class="ic"><use href="#i-hook"/></svg>Phish sim</a>
     <a href="#trap" data-v="trap"><svg class="ic"><use href="#i-trap"/></svg>Honeypot</a>
@@ -124,6 +127,7 @@
     <a href="#certs" data-v="certs"><svg class="ic"><use href="#i-cert"/></svg>Certifications</a>
     <a href="#shop" data-v="shop"><svg class="ic"><use href="#i-shop"/></svg>Café shop</a>
     <a href="#me" data-v="me"><svg class="ic"><use href="#i-me"/></svg>My corner<span class="lv" id="lvlNav">1</span></a>
+    <a href="#about" data-v="about"><svg class="ic"><use href="#i-info"/></svg>About this site</a>
     <p class="navfoot">No accounts, cookies or trackers. Your progress stays in this browser. Leaderboards are opt-in.</p>
   </nav>
   <main id="main">
@@ -151,6 +155,8 @@
     <section class="view" id="v-lounge" aria-label="lounge"></section>
     <section class="view" id="v-trap" aria-label="honeypot"></section>
     <section class="view" id="v-automate" aria-label="automation lab"></section>
+    <section class="view" id="v-grc" aria-label="risk and compliance"></section>
+    <section class="view" id="v-about" aria-label="about"></section>
     <section class="view" id="v-desk" aria-label="desk"></section>
     <section class="view" id="v-playbook" aria-label="playbook"></section>
     <section class="view" id="v-toolbox" aria-label="toolbox"></section>
@@ -172,9 +178,35 @@
     <section class="view" id="v-learn" aria-label="learn"></section>
     <section class="view" id="v-shop" aria-label="shop"></section>
     <section class="view" id="v-me" aria-label="me"></section>
-    <footer>
-      <p>FP Café is built by a blue teamer for blue teamers. Static site plus a tiny leaderboard API. No logins, cookies or trackers, and a strict content security policy.</p>
-      <p>Live data checked every few minutes from Cloudflare Radar, CISA KEV, NVD, abuse.ch, ransomware.live, SANS ISC, GitHub and public news feeds, with a full refresh every few hours from FIRST EPSS, Malpedia, SigmaHQ, Splunk Security Content, Microsoft Sentinel and Google SecOps community rules. Each item links to its source. Jokes made in house.</p>
+    <footer class="site-foot">
+      <div class="sf-grid">
+        <div class="sf-brand">
+          <a class="sf-logo" href="#lounge"><img src="favicon.svg" alt="" width="34" height="34"><span>FP Café</span></a>
+          <p>A live security operations portfolio and break room, built and run by Albus Kyaw.</p>
+          <p class="sf-small">No logins, cookies or trackers. Every item links to its source.</p>
+        </div>
+        <div class="sf-col" role="navigation" aria-label="Explore">
+          <h2>Explore</h2>
+          <a href="#lounge">Live threat map</a>
+          <a href="#menu">CVE menu</a>
+          <a href="#trap">Honeypot</a>
+          <a href="#detect">Detection lab</a>
+          <a href="#grc">Risk &amp; compliance</a>
+        </div>
+        <div class="sf-col" role="navigation" aria-label="About">
+          <h2>About</h2>
+          <a href="#about">About this site</a>
+          <a href="#about?how">How it's built</a>
+          <a href="#about?sources">Data sources</a>
+          <a href="https://github.com/sirlordalbatten/fp-cafe" target="_blank" rel="noopener noreferrer">Source code</a>
+        </div>
+        <div class="sf-col">
+          <h2>Contact</h2>
+          <a href="mailto:hello@albux.dev">hello@albux.dev</a>
+          <p class="sf-small">Found a security issue? Email <a href="mailto:security@albux.dev">security@albux.dev</a> or read our <a href="/.well-known/security.txt">security.txt</a>.</p>
+        </div>
+      </div>
+      <div class="sf-bar"><span>&copy; <span id="footYear">2026</span> Albus Kyaw</span><span>Live data from public sources. Jokes made in house.</span></div>
     </footer>
   </main>
 </div>

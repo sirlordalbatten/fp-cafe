@@ -950,6 +950,54 @@ def build_certs(prev: dict, news_items: list) -> dict:
 
 
 # --------------------------------------------------------------------------
+# Risk & compliance: curated standards and laws (pipeline/grc.yaml), links re-checked weekly,
+# plus regulation and enforcement headlines picked from the news feeds on every run.
+# --------------------------------------------------------------------------
+GRC_KINDS, GRC_REGIONS = {"standard", "framework", "law", "guide"}, {"global", "us", "eu", "uk", "sg", "au"}
+GRC_REG = re.compile(r"(?i)\b(ISO ?\/?(IEC )?\d{4,5}|NIST|CSF|GDPR|PDPA|PDPC|NIS ?2|DORA|AI Act|Cyber Resilience Act|HIPAA|PCI[ -]DSS|SOC ?2|"
+                     r"regulat\w*|complian\w*|legislat\w*|disclosure rule|governance|cyber ?security act|data protection|privacy|"
+                     r"SEC|FTC|ICO|CMMC|FedRAMP|directive|executive order|breach notification)\b")
+GRC_ENF = re.compile(r"(?i)\b(fined?|fines|penalt\w+|settle(s|d|ment)?|lawsuit|class[- ]action|sued|insider|ex-employee|former employee|"
+                     r"sentenced|pleads? guilty|indicted|charge[sd]|regulator|watchdog|enforcement)\b")
+
+
+def build_grc(prev: dict, news_items: list) -> dict:
+    if yaml is None:
+        raise RuntimeError("PyYAML is required for grc")
+    with open(os.path.join(HERE, "grc.yaml"), encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or []
+    old = {c.get("id"): c for c in prev.get("items", []) if isinstance(c, dict)}
+    last = parse_date(prev.get("checked"))
+    recheck = not last or (NOW - last).days >= 7
+    items = []
+    for c in raw:
+        cid = str(c.get("id", ""))
+        if not re.match(r"^[a-z0-9_]{2,20}$", cid) or c.get("kind") not in GRC_KINDS or c.get("region") not in GRC_REGIONS:
+            log(f"[grc] skipping bad entry {cid!r}")
+            continue
+        u, home = safe_url(c.get("u"), "*"), safe_url(c.get("home"), "*")
+        if not u or not home:
+            continue
+        ok = link_ok(u) if recheck else old.get(cid, {}).get("ok", True)
+        items.append({"id": cid, "n": clean(c.get("n"), 80), "by": clean(c.get("by"), 60), "kind": c["kind"], "region": c["region"],
+                      "for": clean(c.get("for"), 200), "what": clean(c.get("what"), 260), "ideas": [clean(t, 200) for t in (c.get("ideas") or [])][:4],
+                      "soc": clean(c.get("soc"), 220), "u": u if ok else home, "ok": bool(ok)})
+    seen, reg, enf = set(), [], []
+    for i in sorted(news_items, key=lambda x: x.get("d", ""), reverse=True):
+        if i.get("u") in seen:
+            continue
+        text = i.get("t", "") + " " + i.get("x", "")
+        if GRC_ENF.search(text):
+            enf.append(i); seen.add(i.get("u"))
+        elif GRC_REG.search(text):
+            reg.append(i); seen.add(i.get("u"))
+    slim = lambda i: {k: i.get(k, "") for k in ("t", "u", "s", "d", "x", "g")}  # noqa: E731
+    return {"generated": iso(NOW), "checked": iso(NOW) if recheck else prev.get("checked"), "items": items,
+            "news": [slim(i) for i in reg[:12]], "enforcement": [slim(i) for i in enf[:12]],
+            "status": {"links": f"{sum(c['ok'] for c in items)}/{len(items)} official pages reachable"}}
+
+
+# --------------------------------------------------------------------------
 # Under attack: who to contact, per country, links re-checked weekly.
 # --------------------------------------------------------------------------
 CONTACT_KINDS = {"cert", "police", "reg", "help"}
@@ -1377,6 +1425,17 @@ def validate(kind: str, data: dict) -> None:
                 raise Invalid("certs.enum")
         for i in data.get("news", []):
             _check_item(i, "certs.news")
+    elif kind == "grc":
+        for c in data["items"]:
+            for f, n in (("n", 80), ("by", 60), ("for", 200), ("what", 260), ("soc", 220)):
+                _check_str(c[f], n, "grc." + f, False)
+            for t in c["ideas"]:
+                _check_str(t, 200, "grc.idea")
+            _check_url(c["u"], "grc.u")
+            if c["kind"] not in GRC_KINDS or c["region"] not in GRC_REGIONS:
+                raise Invalid("grc.enum")
+        for i in data.get("news", []) + data.get("enforcement", []):
+            _check_item(i, "grc.news")
     elif kind == "malware":
         for fid, f in data["families"].items():
             if not FAMILY_ID.match(fid):
@@ -1430,12 +1489,12 @@ def write(out_dir: str, name: str, data: dict) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "..", "site", "data"))
-    ap.add_argument("--only", choices=["cves", "news", "malware", "detections", "ransomware", "threatmap", "certs", "advisories", "contacts"], action="append")
+    ap.add_argument("--only", choices=["cves", "news", "malware", "detections", "ransomware", "threatmap", "certs", "advisories", "contacts", "grc"], action="append")
     ap.add_argument("--validate", action="store_true", help="only validate existing files")
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
-    kinds = a.only or ["news", "cves", "malware", "detections", "ransomware", "threatmap", "certs", "advisories", "contacts"]
+    kinds = a.only or ["news", "cves", "malware", "detections", "ransomware", "threatmap", "certs", "advisories", "contacts", "grc"]
 
     if a.validate:
         bad = 0
@@ -1454,7 +1513,7 @@ def main(argv=None) -> int:
     results = {}
     news_prev = load_prev(out, "news")
     news = None
-    if "news" in kinds or "malware" in kinds or "certs" in kinds:
+    if "news" in kinds or "malware" in kinds or "certs" in kinds or "grc" in kinds:
         sec, s1 = fetch_feeds(NEWS_FEEDS, news_prev.get("security", []), SEC_TAGS, "news")
         ai, s2 = fetch_feeds(AI_FEEDS, news_prev.get("ai", []), AI_TAGS, "ai")
         soc, s3 = fetch_feeds(SOC_FEEDS, news_prev.get("soc", []), SOC_TAGS, "soc")
@@ -1480,6 +1539,9 @@ def main(argv=None) -> int:
     if "certs" in kinds:
         n = news or {}
         results["certs"] = build_certs(load_prev(out, "certs"), n.get("security", []) + n.get("soc", []))
+    if "grc" in kinds:
+        n = news or {}
+        results["grc"] = build_grc(load_prev(out, "grc"), n.get("security", []) + n.get("soc", []) + n.get("gov", []))
 
     failed = 0
     for name, data in results.items():

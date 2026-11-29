@@ -446,7 +446,7 @@ export const SHOP = [
  {id:"octo",cat:"decor",e:"",n:"Octo-analyst",c:120,d:"eight arms, eight consoles"},{id:"shark",cat:"decor",e:"",n:"Red team shark",c:250,d:"cruises your tank. purple teaming!"},
  {id:"coffee",cat:"snack",e:"",n:"Coffee",c:3,d:"+25 energy"},{id:"onigiri",cat:"snack",e:"",n:"Onigiri",c:5,d:"+20 energy, +10 happy"},{id:"donut",cat:"snack",e:"",n:"Donut",c:4,d:"+30 happy"}];
 export const GEN = [{id:"l1",e:"users",n:"L1 analyst",c:15,r:0.5,d:"Coffee in, triage out."},{id:"rule",e:"scroll",n:"Detection rule",c:100,r:3,d:"Catches things while you sleep."},
- {id:"soar",e:"bot",n:"SOAR playbook",c:1100,r:20,d:"Auto-closes the obvious stuff."},{id:"ti",e:"satellite",n:"Threat intel feed",c:12000,r:110,d:"Context on tap."},
+ {id:"soar",e:"bot",n:"SOAR playbook",c:1100,r:20,d:"Auto-closes the obvious stuff."},{id:"ti",e:"radar",n:"Threat intel feed",c:12000,r:110,d:"Context on tap."},
  {id:"ai",e:"brain",n:"AI triage agent",c:130000,r:700,d:"Fast. Needs guardrails."},{id:"mssp",e:"tycoon",n:"MSSP contract",c:1.4e6,r:4000,d:"Somebody else's night shift."}];
 export const UPG = [{id:"kbd",gen:null,need:0,c:200,e:"keyboard",n:"Mechanical keyboard",d:"Manual triage x5"},{id:"coffee",gen:"l1",need:5,c:500,e:"brew",n:"Coffee machine",d:"L1 analysts x2"},
  {id:"tune",gen:"rule",need:5,c:3000,e:"target",n:"Tune noisy rules",d:"Detection rules x2"},{id:"runbook",gen:"soar",need:5,c:30000,e:"book",n:"Runbooks",d:"SOAR x2"},

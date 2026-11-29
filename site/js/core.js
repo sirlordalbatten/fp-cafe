@@ -116,7 +116,7 @@ export function toast(msg, kind = "") {
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 4200);
 }
 export async function copyText(t, label = "Copied") {
-  try { await navigator.clipboard.writeText(t); toast(label); } catch { toast("Copy blocked here. Select the text and copy it manually."); }
+  try { await navigator.clipboard.writeText(t); toast(label); emit("ui", "copy"); } catch { toast("Copy blocked here. Select the text and copy it manually."); }
 }
 export function typeText(el, text) {
   if (!el) return; clearInterval(el._tt); text = String(text).replace(/\s{2,}/g, " ").trim();
@@ -144,13 +144,13 @@ export const plural = (n, w, p = w + "s") => `${n} ${n === 1 ? w : p}`;
 export function modal(content, { label = "Dialog", wide = false, onClose } = {}) {
   const prev = document.activeElement;
   const box = h("div.box" + (wide ? ".wide" : ""), { role: "document" });
-  const close = () => { wrap.remove(); document.removeEventListener("keydown", key); if (prev && prev.focus) prev.focus(); onClose && onClose(); };
+  const close = () => { wrap.remove(); document.removeEventListener("keydown", key); if (prev && prev.focus) prev.focus(); emit("ui", "close"); onClose && onClose(); };
   const x = h("button.xbtn", { "aria-label": "Close", onclick: close }, icon("x"));
   box.append(x, ...[content].flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false && c !== ""));
   const wrap = h("div.modal.on", { role: "dialog", "aria-modal": "true", "aria-label": label, onclick: (e) => { if (e.target === wrap) close(); } }, box);
   const key = (e) => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", key);
-  document.body.append(wrap); widths(wrap);
+  document.body.append(wrap); widths(wrap); emit("ui", "open");
   setTimeout(() => (box.querySelector("button:not(.xbtn),input,textarea,a") || x).focus({ preventScroll: true }), 30);   // focus without jumping past the top
   return close;
 }

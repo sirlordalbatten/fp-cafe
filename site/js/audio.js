@@ -27,6 +27,22 @@ export function sfx(name){ if(!Snd.sfx||!sndInit()) return; const c=Snd.ctx; if(
     case "whoosh": { const s=c.createBufferSource(); s.buffer=Snd.white||(Snd.white=noiseBuf("white",1)); const f=c.createBiquadFilter(); f.type="bandpass"; f.Q.value=1.4;
       f.frequency.setValueAtTime(300,t); f.frequency.exponentialRampToValueAtTime(2400,t+.22); const g=c.createGain(); env(g,t,.05,.18,.2); s.connect(f).connect(g).connect(Snd.fx); s.start(t); s.stop(t+.3); break; }
     case "smash": tone("sawtooth",120,40,.25,.25); burst(900,.7,.25,.4); break;
+    case "stamp": tone("sine",210,70,.12,.5); burst(260,.8,.09,.35,null,null,"lowpass"); burst(2600,1.5,.03,.08,null,t+.04); break;    // rubber stamp on paper
+    case "open": { const s=c.createBufferSource(); s.buffer=Snd.white||(Snd.white=noiseBuf("white",1)); const f=c.createBiquadFilter(); f.type="bandpass"; f.Q.value=2;
+      f.frequency.setValueAtTime(600,t); f.frequency.exponentialRampToValueAtTime(1800,t+.12); const g=c.createGain(); env(g,t,.02,.07,.11); s.connect(f).connect(g).connect(Snd.fx); s.start(t); s.stop(t+.16);
+      tone("sine",660,990,.09,.05,null,t+.02); break; }                                                                                   // panel slides open
+    case "close": tone("sine",880,520,.08,.05); burst(900,2,.04,.05,null,t+.02); break;
+    case "copy": burst(2200,3,.01,.18); burst(2900,3,.01,.14,null,t+.06); break;                                                       // two quick clicks
+    case "unlock": burst(1400,4,.012,.22); burst(1100,4,.012,.2,null,t+.07); tone("sine",190,120,.08,.3,null,t+.12);                   // tumblers, then the bolt
+      tone("triangle",784,null,.14,.12,null,t+.22); tone("triangle",1174.7,null,.3,.12,null,t+.32); break;
+    case "alarm": for(let i=0;i<3;i++){ tone("triangle",880,null,.16,.07,null,t+i*.36); tone("triangle",660,null,.16,.07,null,t+i*.36+.18); } break;  // building alarm, three cycles
+    case "sonar": tone("sine",1318.5,1240,.6,.12); tone("sine",1318.5,1240,.5,.04,null,t+.35); break;                                    // radar ping and its echo
+    case "buzz": tone("square",110,null,.16,.06); tone("square",116,null,.16,.04); break;                                               // wrong answer
+    case "mail": { const s=c.createBufferSource(); s.buffer=Snd.white||(Snd.white=noiseBuf("white",1)); const f=c.createBiquadFilter(); f.type="bandpass"; f.Q.value=1.2;
+      f.frequency.setValueAtTime(2400,t); f.frequency.exponentialRampToValueAtTime(500,t+.25); const g=c.createGain(); env(g,t,.03,.12,.24); s.connect(f).connect(g).connect(Snd.fx); s.start(t); s.stop(t+.3);
+      tone("sine",1568,null,.25,.1,null,t+.28); break; }                                                                                  // envelope swoosh, then a ding
+    case "toggle": tone("square",1800,null,.015,.06); tone("square",1200,null,.015,.05,null,t+.03); break;                              // a light switch
+    case "page": burst(3800,.9,.07,.06,null,null,"highpass"); burst(1900,1,.05,.05,null,t+.03); break;                                 // a page turning
   } }
 export function clatter(ms){ if(!Snd.sfx||!sndInit()) return; const c=Snd.ctx, t0=c.currentTime, n=Math.min(90,Math.round(ms/14));
   for(let i=0;i<n;i++) burst(1500+Math.random()*1400,3,.01,.06+Math.random()*.08,null,t0+i*(ms/1000/n)+Math.random()*.01); }

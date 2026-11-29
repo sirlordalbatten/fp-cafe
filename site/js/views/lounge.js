@@ -39,6 +39,7 @@ export async function mount(sec) {
     <div class="map-legend" aria-hidden="true"><span class="lg ddos">Web attack (layer 7)</span><span class="lg l3">Network DDoS (layer 3)</span><span class="lg rw">Ransomware claim</span><span class="lg c2">Botnet C2</span><span class="lg mw">Malware</span></div>
     <p class="map-src" id="mapSrc"></p>
   </section>
+  <div class="pager"><span class="pager-label">Pager</span><div class="ticker"><div class="track" id="ticker">Loading headlines…</div></div></div>
   <div class="lgrid">
     <section class="panel"><div class="ph"><h3>CVE highlights</h3><a class="link" href="#menu">All CVEs</a></div><ol class="hl" id="pfList"></ol></section>
     <section class="panel"><div class="ph"><h3>Most-scanned ports</h3><span class="muted small" id="portSrc"></span></div><ol class="bars vbars2" id="ports"></ol></section>
@@ -49,7 +50,6 @@ export async function mount(sec) {
     <div class="board-cols" aria-hidden="true"><span>CVE</span><span class="col-nk">Flight</span><span class="col-prod">From</span><span>Status</span></div>
     <div class="board-rows" id="flapRows"></div>
   </div>
-  <div class="pager"><span class="pager-label">Pager</span><div class="ticker"><div class="track" id="ticker">Loading headlines…</div></div></div>
   <div class="lfoot"><button class="btn ghost sm" id="miDrill">Run an incident drill</button></div>`);
 
   $("#miDrill").addEventListener("click", () => drill());

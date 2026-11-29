@@ -13,8 +13,8 @@ if grep -Pzo '<script(?![^>]*\bsrc=)[^>]*>\s*\S' $HTML >/dev/null; then bad "inl
 if grep -nEi '<[^>]*\son[a-z]+\s*=' $HTML; then bad "inline event handler"; else ok "no inline event handlers"; fi
 # 3. No inline style attributes (CSP style-src 'self'), in HTML or JS templates
 if grep -nE '\sstyle\s*=\s*["'"'"']' $HTML $JS; then bad "inline style attribute"; else ok "no inline styles"; fi
-# 4. No third-party resources loaded (src/href to another origin)
-if grep -nEo '(src|href)\s*=\s*"https?://[^"]+' $HTML; then bad "external resource in HTML"; else ok "no external resources in HTML"; fi
+# 4. No third-party resources loaded (src/href to another origin). Plain <a> links are navigation, not loads.
+if grep -nEoi '<(script|link|img|iframe|source|audio|video|embed|object|use|image)\b[^>]*\b(src|href)\s*=\s*"https?://[^"]+' $HTML; then bad "external resource in HTML"; else ok "no external resources in HTML"; fi
 if grep -nEo '@import|url\(\s*["'"'"']?https?://' $S/css/*.css; then bad "external resource in CSS"; else ok "no external resources in CSS"; fi
 # 5. Dangerous JS sinks
 if grep -nE '\beval\s*\(|new Function\s*\(|document\.write\s*\(|insertAdjacentHTML|outerHTML\s*=|setTimeout\s*\(\s*["'"'"'`]' $JS; then bad "dangerous JS sink"; else ok "no eval/Function/document.write/string timers"; fi
