@@ -217,7 +217,7 @@ export const SOURCES = {
       const a = Number(r.as_number); if (Number.isInteger(a) && a > 0 && a < 4294967296) bya[a] = (bya[a] || 0) + 1;   // networks hosting C2 (for the honeypot's intel check)
       const t = iso(r.first_seen); if (t && now - Date.parse(t) < 7 * 864e5 && FAMILY.test(m)) recent.push({ k: "c2", t, cc: c, g: m });
     }
-    return { countries: top(byc, 40), malware: top(bym, 10), asns: Object.keys(bya).map(Number).slice(0, 2000), recent: recent.sort(byDate).slice(0, 25) };
+    return { countries: top(byc, 40), malware: top(bym, 10), asns: Object.entries(bya).map(([a, n]) => [Number(a), n]).sort((x, y) => y[1] - x[1]).slice(0, 2000), recent: recent.sort(byDate).slice(0, 25) };
   } },
   rw: { ttl: 6 * MIN, cost: 2, async run(fx) {
     const rows = await fx("https://api.ransomware.live/v2/recentvictims", { timeout: 15000 });
@@ -302,7 +302,7 @@ export const FEEDS = {
     const p = body(have, "radar:pairs"), l = body(have, "radar:loc"), m = body(have, "radar:mix"), c = body(have, "c2");
     return { radar: !!(p || l), pairs: p || { waf: [], ddos: [], bot: [], l3: [] }, origins: l?.origins || [], targets: l?.targets || [], series: body(have, "radar:series") || [],
       industries: m?.industries || [], mitigation: m?.mitigation || [], rules: m?.rules || [], email: m?.email || null,
-      c2: c ? { countries: c.countries, malware: c.malware, asns: Array.isArray(c.asns) ? c.asns : [] } : null,
+      c2: c ? { countries: c.countries, malware: c.malware, asns: Array.isArray(c.asns) ? c.asns : [] } : null,   // [[asn, C2 servers listed], ...]
       isc: have.isc?.ok && now - have.isc.ts < 3 * 60 * MIN ? have.isc.body : null };    // pushed hourly; older than 3 h is dropped
   } },
   events: { sources: ["rw", "c2", "urlhaus", "bazaar"], build(have) {

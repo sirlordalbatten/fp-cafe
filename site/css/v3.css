@@ -915,3 +915,16 @@ p.cert-by{margin:0 0 4px}
 .tr-sig details{background:#0D1530;border:1px solid #1E2A4C;border-radius:9px;padding:8px 12px}
 .tr-sig summary{cursor:pointer}
 .tr-yaml{white-space:pre;overflow:auto;max-height:340px;font-size:12.5px;background:#08101F;border-radius:8px;padding:10px;margin:8px 0}
+/* v6.9: honeypot history */
+.tr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 12px}.tr-bar p{margin:0}
+.tr-more{margin-top:8px;font-size:13px}
+.tr-log summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;list-style:none}
+.tr-log summary::-webkit-details-marker{display:none}
+.tr-log summary h3{margin:0}.tr-log summary h3::before{content:"+ ";color:#5CE1C6}.tr-log[open] summary h3::before{content:"– "}
+.tr-logf{margin:12px 0}
+.tr-tablew{overflow-x:auto;border:1px solid #1E2A4C;border-radius:10px}
+.tr-table{width:100%;border-collapse:collapse;font-size:13px;min-width:720px}
+.tr-table th{text-align:left;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid #1E2A4C;background:#0D1530;position:sticky;top:0}
+.tr-table td{padding:7px 10px;border-bottom:1px solid #16203F;vertical-align:top}
+.tr-table td.num{text-align:right;font-weight:700}
+.tr-pager{justify-content:center;gap:12px;margin-top:10px;align-items:center}

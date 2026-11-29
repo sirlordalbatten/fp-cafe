@@ -5,14 +5,23 @@ import { live } from "../live.js";
 
 const SRC = "https://github.com/sirlordalbatten/fp-cafe/blob/main/backend/trap.mjs";
 const KIND = { secret: "Secret files", scan: "Wordlist scans", vuln: "Vulnerability scans", depth2: "Followed the trail", depth3: "Tried the keys",
-  tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key replays", decoy: "Decoy hosts", other: "Other probes" };
-let data = null, timer = 0;
+  tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key attempts", decoy: "Decoy hosts", login: "Sign-in attempts", other: "Other probes" };
+const RANGE = { 1: "24 hours", 7: "7 days", 30: "30 days" };
+let data = null, timer = 0, days = 7;
+const log = { open: false, page: 0, kind: "", cc: "", q: "", rows: [], more: false, busy: false };
 const cc = (c) => { try { return c === "??" ? "Unknown" : new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
 
 export async function mount(sec) {
-  html(sec, `<div class="vh"><h1>The back door</h1><p>A live honeypot on this domain. Decoy secret files hand out fake keys that only work as tripwires, a trail leads into a fake internal API, and a line written only for AI agents waits in the page source. Everything below is real traffic from the last 7 days. Nothing behind these doors is real, so nothing can be broken into.</p></div>
-  <p class="muted small" id="trStamp"></p>
+  html(sec, `<div class="vh"><h1>The back door</h1><p>A live honeypot on this domain. Decoy secret files hand out fake keys that only work as tripwires, a trail leads into a fake internal API, and a line written only for AI agents waits in the page source. Everything below is real traffic. Nothing behind these doors is real, so nothing can be broken into.</p></div>
+  <div class="tr-bar"><div class="seg" id="trRange" role="group" aria-label="Time range"><button data-d="1" aria-pressed="false">24 hours</button><button data-d="7" class="on" aria-pressed="true">7 days</button><button data-d="30" aria-pressed="false">30 days</button></div>
+    <p class="muted small" id="trStamp"></p></div>
   <div id="trBody"></div>
+  <details class="panel tr-log" id="trLog"><summary><h3>Full activity log</h3><span class="muted small">every trap, tool, network and country, day by day</span></summary>
+    <div class="filters tr-logf"><input class="search" id="trQ" type="search" placeholder="Search: ONYPHE, .env, AS14061" aria-label="Search the log">
+      <label class="sortl">Kind <select id="trK"><option value="">All</option></select></label>
+      <label class="sortl">Country <select id="trC"><option value="">All</option></select></label>
+      <a class="btn ghost sm" id="trCsv" download>Download CSV</a></div>
+    <div id="trLogBody"></div></details>
   <section class="panel tr-how"><div class="ph"><h3>How it works, and why it's safe</h3></div>
     <dl class="tr-dl">
       <div><dt>Bait</dt><dd>Fake <code>.env</code>, <code>.git/config</code>, cloud credentials and a source map. Each hands out a canary key signed with a server secret. The key itself records which bait it came from, the minute it was taken and the network that took it, so nothing has to be stored when it's handed out.</dd></div>
@@ -22,6 +31,14 @@ export async function mount(sec) {
     </dl>
     <p class="small">Source: <span id="trSrc"></span></p></section>`);
   put($("#trSrc"), ext(SRC, "backend/trap.mjs on GitHub"));
+  $("#trRange").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; days = Number(b.dataset.d);
+    [...$("#trRange").children].forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); pull(); if (log.open) { log.page = 0; pullLog(); } });
+  put($("#trK"), [h("option", { value: "" }, "All"), ...Object.entries(KIND).map(([k, l]) => h("option", { value: k }, l))]);
+  $("#trLog").addEventListener("toggle", () => { log.open = $("#trLog").open; if (log.open && !log.rows.length) pullLog(); });
+  let qt = 0;
+  $("#trQ").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { log.q = $("#trQ").value.trim().slice(0, 40); log.page = 0; pullLog(); }, 350); });
+  $("#trK").addEventListener("change", () => { log.kind = $("#trK").value; log.page = 0; pullLog(); });
+  $("#trC").addEventListener("change", () => { log.cc = $("#trC").value; log.page = 0; pullLog(); });
   await pull();
 }
 export function show() { clearInterval(timer); timer = setInterval(() => { if (visible() && location.hash === "#trap") pull(); }, 60e3); }
@@ -31,17 +48,30 @@ export function onLive() { render(); }
 async function pull() {
   try {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
-    const r = await fetch("/api/trap", { signal: ctl.signal, headers: { Accept: "application/json" } }); clearTimeout(t);
+    const r = await fetch(`/api/trap?days=${days}`, { signal: ctl.signal, headers: { Accept: "application/json" } }); clearTimeout(t);
     data = r.ok ? await r.json() : null;
   } catch { data = null; }
   render();
 }
 
 const pairs = (a) => arr(a).filter((x) => Array.isArray(x)).map(([k, v]) => [str(k, 60), num(v, 0, 0)]).filter(([k]) => k);
+const SHOW = 8;
 function bars(rows, fmtK = (k) => k) {
   const max = Math.max(1, ...rows.map((r) => r[1]));
-  return h("ol.tr-bars", rows.map(([k, v, extra]) => { const f = h("i"); f.style.width = Math.max(3, (v / max) * 100) + "%";
-    return h("li", h("span.tr-k", fmtK(k), extra ? h("span.tr-tag", extra) : null), h("span.tr-bar", f), h("b", fmtNum(v))); }));
+  const list = h("ol.tr-bars", rows.map(([k, v, extra], i) => { const f = h("i"); f.style.width = Math.max(3, (v / max) * 100) + "%";
+    const li = h("li", h("span.tr-k", { title: String(fmtK(k)) }, fmtK(k), extra ? h("span.tr-tag", extra) : null), h("span.tr-bar", f), h("b", fmtNum(v))); if (i >= SHOW) li.hidden = true; return li; }));
+  if (rows.length <= SHOW) return list;
+  const btn = h("button.linkbtn.tr-more", { type: "button", "aria-expanded": "false" }, `Show all ${rows.length}`);
+  btn.addEventListener("click", () => { const open = btn.getAttribute("aria-expanded") !== "true";
+    [...list.children].forEach((li, i) => { if (i >= SHOW) li.hidden = !open; }); btn.setAttribute("aria-expanded", String(open)); btn.textContent = open ? "Show top 8" : `Show all ${rows.length}`; });
+  return h("div", list, btn);
+}
+function moreList(items, cls = "ul.tr-ev") {
+  const list = h(cls, items.map((li, i) => { if (i >= SHOW) li.hidden = true; return li; }));
+  if (items.length <= SHOW) return list;
+  const btn = h("button.linkbtn.tr-more", { type: "button" }, `Show ${items.length - SHOW} more`);
+  btn.addEventListener("click", () => { [...list.children].forEach((li) => { li.hidden = false; }); btn.remove(); });
+  return h("div", list, btn);
 }
 function hoursChart(hours) {
   const now = Math.floor(Date.now() / 3600e3); const by = new Map(hours.map(([t, n]) => [Math.floor(t / 3600e3), n]));
@@ -60,10 +90,12 @@ function render() {
       h("p.muted", data ? "The site owner still needs to add the TRAP_SECRET setting. Until then the decoy paths are ordinary 404s." : "Try again in a minute.")));
     return;
   }
-  const d = data; const week = num(d.week, 0, 0);
+  if (data && arr(data.countries).length) { const sel = $("#trC"); const cur = sel.value;
+    put(sel, [h("option", { value: "" }, "All"), ...pairs(data.countries).map(([c]) => h("option", { value: c }, cc(c)))]); sel.value = cur; }
+  const d = data; const week = num(d.week, 0, 0); const rl = RANGE[num(d.days, 7, 1, 30)] || "7 days";
   $("#trStamp").textContent = `${d.first ? `Watching since ${str(d.first, 10)}` : "Watching"} · updated ${ago(str(d.generated, 30))} · refreshes every minute`;
   if (d.empty || !week) {
-    put(box, h("section.panel.tr-empty", h("h3", "No catches yet"), h("p.muted", "The doors are open and the bait is out. New domains usually get their first probes within hours of their certificate appearing in public logs.")));
+    put(box, h("section.panel.tr-empty", h("h3", days === 7 ? "No catches yet" : `Nothing in the last ${rl}`), h("p.muted", "The doors are open and the bait is out. New domains usually get their first probes within hours of their certificate appearing in public logs.")));
     return;
   }
   const f = arr(d.funnel).map((x) => num(x, 0, 0)); const fmax = Math.max(1, f[0] || 0);
@@ -72,14 +104,14 @@ function render() {
   const replays = events.filter((e) => e.kind === "canary"); const agents = events.filter((e) => e.kind === "tripwire");
   const net = (e) => (e.name ? `${e.name} (AS${e.asn})` : e.asn ? `AS${e.asn}` : "unknown network");
   put(box,
-    h("div.tr-nums", [[fmtNum(num(d.today, 0, 0)), "probes today"], [fmtNum(week), "probes in 7 days"], [fmtNum(num(d.netCount, 0, 0)), "networks"], [fmtNum(num(arr(d.kinds).find((k) => k.kind === "canary")?.n, 0, 0)), "stolen keys used"]]
+    h("div.tr-nums", [[fmtNum(num(d.today, 0, 0)), "probes today"], [fmtNum(week), `probes in ${rl}`], [fmtNum(num(d.netCount, 0, 0)), "networks"], [fmtNum(num(arr(d.kinds).find((k) => k.kind === "canary")?.n, 0, 0)), "stolen-key attempts"]]
       .map(([n, l]) => h("div", h("b", n), h("span", l)))),
     h("div.tr-grid",
-      h("section.panel", h("div.ph", h("h3", "How deep they got"), h("span.muted.small", "distinct visitors, 7 days")),
+      h("section.panel", h("div.ph", h("h3", "How deep they got"), h("span.muted.small", `distinct visitors, ${rl}`)),
         h("ol.tr-funnel", steps.map(([t, s], i) => { const w = h("i"); w.style.width = Math.max(f[i] ? 4 : 0, ((f[i] || 0) / fmax) * 100) + "%";
           return h("li", h("div.tr-fh", h("b", t), h("span", fmtNum(f[i] || 0))), h("span.tr-fbar", w), h("span.muted.small", s)); }))),
       h("section.panel", h("div.ph", h("h3", "Stolen keys coming back")),
-        replays.length ? h("ul.tr-ev", replays.slice(0, 6).map((e) => h("li", h("b", `Key from the ${e.detail}`),
+        replays.length ? moreList(replays.map((e) => h("li", h("b", `Key from the ${e.detail}`),
           h("span", ` used ${lagText(e.lag ?? 0)} after it was taken, ${e.same ? "from the same network" : "from a different network"}: ${net(e)}, ${cc(e.cc)}. Tool: ${e.tool}.`), h("time.muted.small", ` ${ago(e.t)}`))))
           : h("p.muted", "None yet. When a harvested key is tried, it shows here with where it was taken, how long it sat and whether a different network used it."))),
     h("div.tr-grid",
@@ -95,10 +127,10 @@ function render() {
     discovery(d), findings(d), sigma(d),
     h("div.tr-grid",
       h("section.panel", h("div.ph", h("h3", "AI agents caught")),
-        agents.length ? h("ul.tr-ev", agents.slice(0, 6).map((e) => h("li", h("b", e.detail === "agent posing as a browser" ? "An AI agent posing as a browser" : `An AI agent (${e.detail})`), h("span", ` from ${net(e)}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
+        agents.length ? moreList(agents.map((e) => h("li", h("b", e.detail === "agent posing as a browser" ? "An AI agent posing as a browser" : `An AI agent (${e.detail})`), h("span", ` from ${net(e)}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
           : h("p.muted", "None yet. This fills when something reads the line meant for AI agents and does what it says.")),
       h("section.panel", h("div.ph", h("h3", "Latest catches")),
-        events.length ? h("ul.tr-ev", events.slice(0, 8).map((e) => h("li", h("span.tr-tag", KIND[e.kind] || e.kind), h("span", ` ${e.detail}, ${e.tool}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
+        events.length ? moreList(events.map((e) => h("li", h("span.tr-tag", KIND[e.kind] || e.kind), h("span", ` ${e.detail}, ${e.tool}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
           : h("p.muted", "Nothing notable yet."))));
 }
 
@@ -117,10 +149,11 @@ function discovery(d) {
 }
 // ---------- monthly findings ----------
 function intelShare(d) {
-  const set = new Set(arr(live("map")?.c2?.asns)); if (!set.size) return null;
+  const c2 = new Map(arr(live("map")?.c2?.asns).filter(Array.isArray).map(([a, n]) => [a, num(n, 0, 0)])); if (!c2.size) return null;
   const nets = arr(d.asns).filter((x) => Array.isArray(x)); const total = nets.reduce((a, [, n]) => a + num(n, 0, 0), 0); if (!total) return null;
-  const hit = nets.filter(([a]) => set.has(a)); const n = hit.reduce((a, [, k]) => a + num(k, 0, 0), 0);
-  return { pct: Math.round((n / total) * 100), nets: hit.length };
+  const hit = nets.filter(([a]) => c2.has(a)); const n = hit.reduce((a, [, k]) => a + num(k, 0, 0), 0);
+  const names = hit.slice(0, 3).map(([a, , nm]) => `${str(nm, 40) || `AS${a}`} (${c2.get(a)} C2 server${c2.get(a) > 1 ? "s" : ""} listed)`);
+  return { pct: Math.round((n / total) * 100), nets: hit.length, names };
 }
 function findingLines(d) {
   const m = d.month || {}; const L = [];
@@ -134,12 +167,12 @@ function findingLines(d) {
   if (found.length) L.push(`Fastest discovery: ${found[0][0]} was probed ${dur(found[0][1])} after its certificate appeared in public logs.`);
   const rep = arr(m.replays).filter(Array.isArray);
   if (rep.length) { const lags = rep.map((r) => num(r[1], 0, 0)).sort((a, b) => a - b); const other = rep.filter((r) => !r[2]).length;
-    L.push(`${rep.length} stolen canary key${rep.length > 1 ? "s were" : " was"} tried. Median time from theft to use: ${dur(lags[Math.floor(lags.length / 2)])}. ${other ? `${other} came back from a different network than the one that took ${other > 1 ? "them" : "it"}.` : "All came back from the same network."}`); }
+    L.push(`Stolen canary keys were tried ${rep.length} time${rep.length > 1 ? "s" : ""}. Median time from theft to use: ${dur(lags[Math.floor(lags.length / 2)])}. ${other ? `${other} came back from a different network than the one that took ${other > 1 ? "them" : "it"}.` : "All came back from the same network."}`); }
   else L.push("No stolen canary key has been tried yet.");
   const tw = num(m.tripwires, 0, 0); L.push(tw ? `${tw} AI agent${tw > 1 ? "s" : ""} read the hidden instruction and acted on it.` : "No AI agent has taken the bait meant for language models yet.");
   const pay = arr(m.payloads).map((x) => str(x, 40)).filter(Boolean); if (pay.length) L.push(`Exploit attempts seen: ${pay.join(", ")}.`);
   const lg = num(m.logins, 0, 0); if (lg) L.push(`${lg} sign-in attempt${lg > 1 ? "s" : ""} on the decoy login pages (passwords are never read or stored).`);
-  const ix = intelShare(d); if (ix) L.push(`${ix.pct}% of probes came from ${ix.nets} network${ix.nets === 1 ? "" : "s"} that also host botnet C2 servers listed by abuse.ch Feodo Tracker (same network, not necessarily the same machines).`);
+  const ix = intelShare(d); if (ix) L.push(`${ix.pct}% of probes came from ${ix.nets} network${ix.nets === 1 ? "" : "s"} that also host botnet C2 servers listed by abuse.ch Feodo Tracker: ${ix.names.join(", ")}. Big cloud providers nearly always host a few, so this points to cloud-hosted scanning, not to the same machines.`);
   return L;
 }
 function findings(d) {
@@ -160,4 +193,24 @@ function sigma(d) {
     h("p.muted.small", "Sigma rules for web server logs, rebuilt every minute from what the traps actually saw. Convert them for Splunk, Sentinel, Elastic or Google SecOps with sigma-cli, then test them on your own logs before you turn them on."),
     h("div.tr-sig", rules.map((r) => h("details", h("summary", h("b", r.title), h("span.muted.small", ` ${r.file}`)), h("pre.tr-yaml", r.yaml),
       h("div.row", h("button.btn.sm", { type: "button", onclick: () => copyText(r.yaml, "Rule copied") }, "Copy"), h("button.btn.ghost.sm", { type: "button", onclick: () => save(r.file, r.yaml) }, "Download"))))));
+}
+
+// ---------- full activity log ----------
+const logUrl = (csv) => `/api/trap?view=log&days=${days}&page=${log.page}${log.kind ? `&kind=${encodeURIComponent(log.kind)}` : ""}${log.cc ? `&cc=${encodeURIComponent(log.cc)}` : ""}${log.q ? `&q=${encodeURIComponent(log.q)}` : ""}${csv ? "&format=csv" : ""}`;
+async function pullLog() {
+  const box = $("#trLogBody"); if (!box) return;
+  $("#trCsv").setAttribute("href", logUrl(true));
+  log.busy = true; put(box, h("p.muted.small", "Loading the log."));
+  try { const r = await fetch(logUrl(false), { headers: { Accept: "application/json" } }); const d = r.ok ? await r.json() : null;
+    log.rows = arr(d?.rows); log.more = !!d?.more; } catch { log.rows = []; log.more = false; }
+  log.busy = false; renderLog();
+}
+function renderLog() {
+  const box = $("#trLogBody"); if (!box) return;
+  if (!log.rows.length) { put(box, h("p.muted.small", log.page ? "No older rows." : "Nothing matches.")); return; }
+  const rows = log.rows.map((r) => h("tr", h("td", str(r.day, 10)), h("td", str(r.path, 60)), h("td", h("span.tr-tag", str(r.attack, 12)), " ", KIND[r.kind] || str(r.kind, 20)),
+    h("td", str(r.tool, 40)), h("td", r.name ? [str(r.name, 50), h("span.muted.small", ` AS${num(r.asn, 0, 0)}`)] : r.asn ? `AS${num(r.asn, 0, 0)}` : "Unknown"), h("td", cc(str(r.cc, 2))), h("td.num", fmtNum(num(r.n, 0, 0)))));
+  put(box, h("div.tr-tablew", h("table.tr-table", h("thead", h("tr", ["Day", "Trap", "Kind", "Tool", "Network", "Country", "Hits"].map((x) => h("th", { scope: "col" }, x)))), h("tbody", rows))),
+    h("div.row.tr-pager", h("button.btn.ghost.sm", { type: "button", disabled: log.page === 0, onclick: () => { log.page--; pullLog(); } }, "Newer"),
+      h("span.muted.small", `Page ${log.page + 1}`), h("button.btn.ghost.sm", { type: "button", disabled: !log.more, onclick: () => { log.page++; pullLog(); } }, "Older")));
 }

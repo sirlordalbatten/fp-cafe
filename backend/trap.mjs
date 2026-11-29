@@ -86,6 +86,7 @@ const TOOLS = [
   ["internet scanners", /censys|expanse|paloalto|shodan|internet-measurement|modat|netcraft|odin|onyphe|leakix|l9explore|l9tcpid|binaryedge|criminalip|zoomeye|fofa|bitsight/],
   ["zgrab", /zgrab/], ["masscan", /masscan/], ["Nmap", /nmap/], ["Nuclei", /nuclei/], ["sqlmap", /sqlmap/], ["Nikto", /nikto/], ["WPScan", /wpscan/],
   ["directory busters", /gobuster|ffuf|dirbuster|feroxbuster|dirsearch|wfuzz/], ["httpx", /httpx/],
+  ["Git clients", /^git\/|jgit|libgit2|go-git/],
   ["Python scripts", /python-requests|python-urllib|aiohttp|httpx\/|python\//], ["Go programs", /go-http-client|fasthttp/], ["curl", /^curl\//], ["Wget", /wget/],
   ["other scripts", /okhttp|java\/|node-fetch|axios|libwww-perl|ruby|php\//], ["headless browsers", /headlesschrome|phantomjs|puppeteer|playwright/],
 ];
@@ -263,10 +264,12 @@ export async function handleTrap({ request, env, waitUntil, next }, now = Date.n
 }
 
 // ---------- stats for the Honeypot tab ----------
-let cache = { at: 0, body: null };
-export async function trapStats(db, now = Date.now()) {
-  if (cache.body && now - cache.at < 60e3) return cache.body;
-  const d7 = dayKey(now - 6 * 864e5), d1 = dayKey(now), d30 = dayKey(now - 29 * 864e5);
+const cache = new Map();   // days -> { at, body }
+export const RANGES = [1, 7, 30];
+export async function trapStats(db, now = Date.now(), days = 7) {
+  if (!RANGES.includes(days)) days = 7;
+  const hit = cache.get(days); if (hit && now - hit.at < 60e3) return hit.body;
+  const d7 = dayKey(now - (days - 1) * 864e5), d1 = dayKey(now), d30 = dayKey(now - 29 * 864e5);   // d7 is the chosen range's first day
   const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
   let rows;
   try {
@@ -275,13 +278,13 @@ export async function trapStats(db, now = Date.now()) {
       all("SELECT SUM(n) AS n, COUNT(DISTINCT asn) AS nets, MIN(day) AS since FROM trap_hits WHERE day >= ?1", d7),
       all("SELECT SUM(n) AS n FROM trap_hits WHERE day = ?1", d1),
       all("SELECT kind, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY kind ORDER BY n DESC", d7),
-      all("SELECT path, kind, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY path, kind ORDER BY n DESC LIMIT 10", d7),
-      all("SELECT tool, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 10", d7),
-      all("SELECT cc, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY cc ORDER BY n DESC LIMIT 8", d7),
-      all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_hits h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 8", d7),
+      all("SELECT path, kind, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY path, kind ORDER BY n DESC LIMIT 60", d7),
+      all("SELECT tool, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 40", d7),
+      all("SELECT cc, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY cc ORDER BY n DESC LIMIT 80", d7),
+      all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_hits h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 80", d7),
       all("SELECT hr, n FROM trap_hours WHERE hr >= ?1 ORDER BY hr", Math.floor(now / HOUR) - 47),
       all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", d7),
-      all("SELECT e.ts, e.kind, e.detail, e.tool, e.cc, e.asn, COALESCE(a.name, '') AS name, e.lag, e.same FROM trap_events e LEFT JOIN trap_asn a ON a.asn = e.asn ORDER BY e.id DESC LIMIT 25"),
+      all("SELECT e.ts, e.kind, e.detail, e.tool, e.cc, e.asn, COALESCE(a.name, '') AS name, e.lag, e.same FROM trap_events e LEFT JOIN trap_asn a ON a.asn = e.asn ORDER BY e.id DESC LIMIT 60"),
       all("SELECT MIN(day) AS first FROM trap_hits"),
       all("SELECT host, first, last, n, tool, cc, asn FROM trap_decoys"),
       all("SELECT host, issued FROM trap_ct"),
@@ -290,7 +293,7 @@ export async function trapStats(db, now = Date.now()) {
       all("SELECT tool, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 3", d30),
       all("SELECT path, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY path ORDER BY n DESC LIMIT 3", d30),
       all("SELECT kind, detail, lag, same FROM trap_events WHERE ts >= ?1 AND kind IN ('canary', 'tripwire', 'payload', 'login')", now - 30 * 864e5),
-      all("SELECT asn, SUM(n) AS n FROM trap_hits WHERE day >= ?1 AND asn > 0 GROUP BY asn ORDER BY n DESC LIMIT 400", d30),
+      all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_hits h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 400", d30),
     ]);
   } catch (e) {
     if (/no such table/i.test(String(e?.message))) return { on: true, empty: true, generated: new Date(now).toISOString() };
@@ -299,7 +302,7 @@ export async function trapStats(db, now = Date.now()) {
   const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, mKinds, mTot, mTools, mPaths, mEvents, mNets] = rows;
   const issued = Object.fromEntries(ct.map((x) => [x.host, x.issued]));
   const body = {
-    on: true, generated: new Date(now).toISOString(), first: first[0]?.first || null,
+    on: true, generated: new Date(now).toISOString(), first: first[0]?.first || null, days,
     week: tot[0]?.n || 0, today: today[0]?.n || 0, netCount: tot[0]?.nets || 0,
     kinds: kinds.map((k) => ({ kind: k.kind, n: k.n, attack: ATTACK[k.kind] || ATTACK.other })),
     paths: paths.map((p) => ({ path: p.path, n: p.n, attack: ATTACK[p.kind] || ATTACK.other })),
@@ -315,10 +318,10 @@ export async function trapStats(db, now = Date.now()) {
       tools: mTools.map((t) => [t.tool, t.n]), paths: mPaths.map((x) => [x.path, x.n]),
       replays: mEvents.filter((e) => e.kind === "canary").map((e) => [e.detail, e.lag, e.same]), tripwires: mEvents.filter((e) => e.kind === "tripwire").length,
       logins: mEvents.filter((e) => e.kind === "login").length, payloads: [...new Set(mEvents.filter((e) => e.kind === "payload").map((e) => e.detail))] },
-    asns: mNets.map((x) => [x.asn, x.n]),
+    asns: mNets.map((x) => [x.asn, x.n, x.name]),
   };
   body.sigma = await sigmaRules(body, mEvents, now);
-  cache = { at: now, body };
+  cache.set(days, { at: now, body });
   return body;
 }
 let ctChecked = 0;
@@ -343,14 +346,40 @@ export async function refreshCt(db, zone, now = Date.now(), fx = fetch) {
     after = String(list[list.length - 1]?.id || ""); if (!after || list.length < 100) break;
   }
   const st = Object.entries(found).filter(([d]) => !have.has(d)).map(([d, t]) => db.prepare("INSERT OR IGNORE INTO trap_ct (host, issued) VALUES (?1, ?2)").bind(d, t));
-  if (st.length) { await db.batch(st); cache.at = 0; }
+  if (st.length) { await db.batch(st); cache.clear(); }
 }
-export const statsResponse = async (env, ctx) => {
+// ---------- full activity log (aggregated rows, paged; still no IPs) ----------
+const LOG_PAGE = 50;
+const csvCell = (v) => { const t = String(v ?? ""); const safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };   // no spreadsheet formulas
+export async function trapLog(db, { days = 30, page = 0, kind = "", cc = "", q = "", csv = false } = {}, now = Date.now()) {
+  if (!RANGES.includes(days)) days = 30;
+  const where = ["h.day >= ?1"], args = [dayKey(now - (days - 1) * 864e5)];
+  if (kind && Object.hasOwn(ATTACK, kind)) { args.push(kind); where.push(`h.kind = ?${args.length}`); }
+  if (/^[A-Z?]{2}$/.test(cc)) { args.push(cc); where.push(`h.cc = ?${args.length}`); }
+  const term = String(q || "").replace(/[%_\\]/g, "").trim().slice(0, 40);
+  if (term) { args.push(`%${term}%`); const i = args.length; where.push(`(h.path LIKE ?${i} OR h.tool LIKE ?${i} OR COALESCE(a.name, '') LIKE ?${i} OR ('AS' || h.asn) LIKE ?${i})`); }
+  const limit = csv ? 5000 : LOG_PAGE + 1, offset = csv ? 0 : Math.max(0, Math.min(200, page)) * LOG_PAGE;
+  await ensureSchema(db).catch(() => {});
+  const rows = (await db.prepare(`SELECT h.day, h.kind, h.path, h.tool, h.cc, h.asn, COALESCE(a.name, '') AS name, h.n FROM trap_hits h LEFT JOIN trap_asn a ON a.asn = h.asn
+    WHERE ${where.join(" AND ")} ORDER BY h.day DESC, h.n DESC LIMIT ${limit} OFFSET ${offset}`).bind(...args).all()).results || [];
+  const out = rows.slice(0, csv ? 5000 : LOG_PAGE).map((r) => ({ day: r.day, kind: r.kind, path: r.path, tool: r.tool, cc: r.cc, asn: r.asn, name: r.name, n: r.n, attack: (ATTACK[r.kind] || ATTACK.other)[0] }));
+  if (!csv) return { days, page, more: rows.length > LOG_PAGE, rows: out };
+  return ["day,kind,attack,trap,tool,country,asn,network,hits", ...out.map((r) => [r.day, r.kind, r.attack, r.path, r.tool, r.cc, r.asn, r.name, r.n].map(csvCell).join(","))].join("\r\n") + "\r\n";
+}
+export const statsResponse = async (env, ctx, url) => {
   if (typeof env?.TRAP_SECRET !== "string" || env.TRAP_SECRET.length < 32 || !env.DB) return json({ on: false }, 200, { "Cache-Control": "public, max-age=60" });
+  const p = url ? new URL(url).searchParams : new URLSearchParams();
+  const days = Number(p.get("days")) || 7;
+  if (p.get("view") === "log") {
+    const opt = { days, page: Math.trunc(Number(p.get("page")) || 0), kind: p.get("kind") || "", cc: p.get("cc") || "", q: p.get("q") || "", csv: p.get("format") === "csv" };
+    const body = await trapLog(env.DB, opt);
+    if (opt.csv) return new Response(body, { status: 200, headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fpcafe-honeypot-${RANGES.includes(days) ? days : 30}d.csv"`, "Cache-Control": "no-store" } });
+    return json(body, 200, { "Cache-Control": "public, max-age=30" });
+  }
   const zone = /^[a-z0-9-]{1,40}\.[a-z]{2,12}$/.test(env.DECOY_ZONE || "") ? env.DECOY_ZONE : "albux.dev";
   const job = refreshCt(env.DB, zone).catch((e) => console.log("ct check failed", String(e?.message).slice(0, 100)));
   if (ctx?.waitUntil) ctx.waitUntil(job);
-  return json(await trapStats(env.DB), 200, { "Cache-Control": "public, max-age=60" });
+  return json(await trapStats(env.DB, Date.now(), days), 200, { "Cache-Control": "public, max-age=60" });
 };
 
 // ---------- Sigma rules written from what the traps caught ----------

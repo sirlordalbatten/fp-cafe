@@ -140,3 +140,23 @@ test("Sigma rules are built only from what was caught", async () => {
   assert.match(rules.find((r) => r.file === "web_exploit_payloads_in_query.yml").yaml, /"\$\{jndi:"/);
   assert.ok(!rules.find((r) => r.file === "web_scanner_user_agents.yml").yaml.includes("Python"), "generic script clients aren't turned into rules");
 });
+
+import { trapLog } from "../trap.mjs";
+
+test("the activity log filters safely, pages and exports CSV without spreadsheet formulas", async () => {
+  const calls = [];
+  const db = { batch: async () => [], prepare: (q) => ({ bind: (...b) => { calls.push([q, b]); return { all: async () => ({ results: [
+    { day: "2026-11-29", kind: "secret", path: "/.env", tool: "zgrab", cc: "NL", asn: 14061, name: "=HYPERLINK(\"x\")", n: 7 }] }) }; } }) };
+  const r = await trapLog(db, { days: 30, page: 2, kind: "secret", cc: "NL", q: "ONY%_PHE" }, Date.UTC(2026, 10, 29));
+  const [q, b] = calls.at(-1);
+  assert.match(q, /LIMIT 51 OFFSET 100/);
+  assert.ok(b.includes("secret") && b.includes("NL") && b.includes("%ONYPHE%"), "filters are bound, wildcards stripped from the search");
+  assert.equal(r.rows[0].attack, "T1552.001");
+  await trapLog(db, { kind: "x'; DROP TABLE trap_hits;--", cc: "nl", page: 99999 });
+  const [q2, b2] = calls.at(-1);
+  assert.ok(!q2.includes("DROP") && b2.length === 1, "unknown kinds and bad countries are ignored");
+  assert.match(q2, /OFFSET 10000/, "page is capped");
+  const csv = await trapLog(db, { csv: true });
+  assert.match(csv, /^day,kind,attack,trap,tool,country,asn,network,hits\r\n/);
+  assert.match(csv, /"'=HYPERLINK\(""x""\)"/);
+});
