@@ -15,5 +15,6 @@ node_modules/
 .wrangler/
 .dev.vars
 wrangler.toml
+!decoy-worker/wrangler.toml
 __pycache__/
 *.pyc

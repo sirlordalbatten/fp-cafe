@@ -1,0 +1,24 @@
+# Cloudflare Worker that serves the honeypot's decoy subdomains. Deployed by Workers Builds from this repo
+# (see SETUP.md, "Decoy subdomains"). Each custom domain gets its own certificate, which is what puts the
+# name into the public Certificate Transparency logs.
+name = "albux-decoys"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+
+routes = [
+  { pattern = "vpn-test.albux.dev", custom_domain = true },
+  { pattern = "grafana.albux.dev", custom_domain = true },
+  { pattern = "staging-api.albux.dev", custom_domain = true },
+  { pattern = "ci.albux.dev", custom_domain = true },
+  { pattern = "files-backup.albux.dev", custom_domain = true },
+]
+
+# The same D1 database as the site. The ID is not a secret: copy it from Storage & Databases → D1 → fpcafe.
+[[d1_databases]]
+binding = "DB"
+database_name = "fpcafe"
+database_id = "8673df09-6352-4955-a9b2-c97fb9b6b535"
+
+# TRAP_SECRET is set as a secret on this Worker (the same value as on the Pages project), never in this file.
