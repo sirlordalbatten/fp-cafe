@@ -54,14 +54,14 @@ export async function mount(sec) {
     <section class="panel"><h2>Security choices</h2><ul class="tight" id="abSec"></ul></section>
     <section class="panel"><h2>House rules for data</h2><dl class="ab-rules" id="abRules"></dl></section>
   </div>
-  <section class="ab-sec" id="abSources"><h2>Data sources</h2><p class="muted">Live data is checked every few minutes, with a full refresh every few hours. Jokes are made in house.</p><ul class="ab-src" id="abSrc"></ul></section>
+  <section class="ab-sec" id="abSources"><h2>Data sources</h2><p class="muted">Live data is checked every few minutes, with a full refresh every few hours. Every item on the site links back to its source.</p><ul class="ab-src" id="abSrc"></ul></section>
   <section class="panel ab-contact"><h2>Get in touch</h2><div id="abContact"></div></section>`);
-  $("#abLead").textContent = `FP Café is a break room for security analysts with real, live threat data: what's being exploited today, what attackers are scanning for, and a honeypot that catches them in the act. It's designed, deployed and run by ${OWNER.name}.`;
+  $("#abLead").textContent = `FP Café is a break room for security analysts with real, live threat data: what's being exploited today, what attackers are scanning for, and a honeypot that catches them in the act. It's designed, deployed and run by one blue teamer.`;
   put($("#abPlain"), [
     ["What it is", "A website for security operations (SOC) teams, with live threat information, training tools and games."],
     ["Why it matters", "It shows day-to-day SOC skills working on real data, not a tutorial copied from a course."],
     ["Is it real?", "Yes. It runs on the public internet and catches real attackers. The numbers on this page are live."],
-    ["Who built it", `${OWNER.name}. ${OWNER.role}.`],
+    ["Who built it", `One blue teamer. ${OWNER.role}.`],
   ].map(([t, d]) => h("li", h("b", t), h("span", d))));
   put($("#abTech"), [
     ["Stack", "Static ES modules on Cloudflare Pages, Pages Functions, D1 and Workers. Python and GitHub Actions for data."],
@@ -77,7 +77,7 @@ export async function mount(sec) {
   put($("#abSrc"), SOURCES.map(([n, u, w]) => h("li", u.startsWith("#") ? h("a", { href: u }, n) : ext(u, n), h("span.muted", w))));
   put($("#abContact"),
     h("p", "Questions, feedback or a role you think I'd fit? Email is the only way in: there are no forms on this site, on purpose, so there's nothing extra to attack."),
-    h("ul.ab-mail", h("li", h("b", "General: "), mailto(OWNER.email)), h("li", h("b", "Security issues: "), mailto(OWNER.security), " ", h("a.small", { href: "/.well-known/security.txt" }, "security.txt")),
+    h("ul.ab-mail", h("li", h("b", "General: "), mailto(OWNER.email)), h("li", h("b", "Security issues: "), mailto(OWNER.security), h("span.muted", ". Please read the "), ext(OWNER.policy, "security policy", "ab-inl"), h("span.muted", " first.")),
       h("li", h("b", "Source code: "), ext(OWNER.repo, "GitHub"))));
   nums();
   await Promise.all([load("cves"), load("detections")]);
@@ -91,7 +91,7 @@ export function show() {
   const part = { how: "abHow", sources: "abSources" }[(location.hash.split("?")[1] || "").toLowerCase()];
   if (part) setTimeout(() => $("#" + part)?.scrollIntoView({ block: "start" }), 0);
 }
-// mailto links are written by hand here because h() only allows https and in-page links.
+// mailto links are written by hand here because h() only allows https and in-page (#) links.
 function mailto(addr) { const a = h("a"); a.setAttribute("href", "mailto:" + addr); a.textContent = addr; return a; }
 
 let lastTrap = null;

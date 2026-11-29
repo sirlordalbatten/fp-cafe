@@ -1,11 +1,12 @@
 // Who runs this site and how to reach them. Used by the About page; the footer in index.html repeats these.
 // Change them here (and in the footer) if anything changes.
+// No personal name on the public site on purpose: the site speaks for itself, and contact is by email.
 export const OWNER = {
-  name: "Albus Kyaw",
-  role: "Final-year cybersecurity student, interning in SOC operations",
+  role: "A final-year cybersecurity student, interning in SOC operations",
   email: "hello@albux.dev",
   security: "security@albux.dev",
   repo: "https://github.com/sirlordalbatten/fp-cafe",
+  policy: "https://github.com/sirlordalbatten/fp-cafe/blob/main/SECURITY.md",   // the readable version of /.well-known/security.txt
 };
 
 // Every outside source the site reads, with what it's used for. The About page lists these.

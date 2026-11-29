@@ -44,7 +44,12 @@ export async function mount(sec) {
   try { const r = await fetch("/api/trap", { headers: { Accept: "application/json" }, credentials: "omit" }); trap = r.ok ? await r.json() : null; } catch { trap = null; }
   refreshSignals(); render();
 }
-export async function refresh() { data = await load("grc"); refreshSignals(); render(); }
+export async function refresh() {
+  data = await load("grc"); refreshSignals();
+  if (tab === "risk") { signalsUI(); library(); }
+  else if (tab === "policy") newsList("grcEnf", "enforcement", "grcEnfAge");
+  else { standards(); newsList("grcNews", "news", "grcRegAge"); newsList("grcEnf2", "enforcement", "grcEnfAge2"); }
+}
 export function onLive() { refreshSignals(); if (tab === "risk") { signalsUI(); library(); } }
 
 function render() {
@@ -157,7 +162,7 @@ function register() {
     h("tbody", rows.map((r) => { const s = r.L * r.I, [, bk, bl] = band(s); const late = r.status !== "done" && r.review < today();
       const num5 = (field, words) => { const sel = h("select", { "aria-label": `${field === "L" ? "Likelihood" : "Impact"} for ${r.n}` }, [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: n === r[field] }, `${n} ${words[n]}`)));
         sel.addEventListener("change", () => edit(r.key, field, Number(sel.value))); return sel; };
-      const own = h("input.inp.sm", { type: "text", value: r.owner, placeholder: "Who owns it", maxlength: "60", "aria-label": `Owner for ${r.n}` }); own.addEventListener("change", () => edit(r.key, "owner", own.value.trim()));
+      const own = h("input.inp.sm", { type: "text", value: r.owner, placeholder: "Who owns it", maxlength: "60", "aria-label": `Owner for ${r.n}` }); own.addEventListener("change", () => { const all = reg(); const x = all.find((y) => y.key === r.key); if (x) { x.owner = own.value.trim().slice(0, 60); saveReg(all); } });
       const tr = selectBox(`Treatment for ${r.n}`, TREAT, r.treat, (v) => edit(r.key, "treat", v));
       const st = selectBox(`Status for ${r.n}`, STATUS, r.status, (v) => edit(r.key, "status", v));
       const rv = h("input.inp.sm", { type: "date", value: r.review, "aria-label": `Review date for ${r.n}` }); rv.addEventListener("change", () => { if (isDay(rv.value)) edit(r.key, "review", rv.value); });
