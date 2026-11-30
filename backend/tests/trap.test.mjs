@@ -113,6 +113,10 @@ test("decoy home pages are fixed and a sign-in POST is noted without reading the
   assert.ok(seen.some(([q, b]) => q.startsWith("INSERT INTO trap_decoys") && b[0] === "vpn-test"));
   assert.ok(seen.some(([q, b]) => q.startsWith("INSERT INTO trap_events") && b[1] === "login"));
   assert.ok(!JSON.stringify(seen).includes("hunter2"));
+  for (const host of ["vpn-test", "grafana", "ci"]) {   // no credential prompts: they make the domain look like phishing
+    const page = await (await handleTrap({ request: new Request(`https://${host}.albux.dev/`), env: { TRAP_SECRET: SECRET } }, NOW)).text();
+    assert.ok(!/<form|<input|password/i.test(page), host);
+  }
 });
 
 test("certificate log times are read for decoys only", async () => {
@@ -186,4 +190,29 @@ test("the owner's network can be left out of the numbers", async () => {
   Object.defineProperty(r, "cf", { value: { asn: 7473, country: "SG" } });
   const res = await handleTrap({ request: r, env: { TRAP_SECRET: SECRET, DB: db, TRAP_IGNORE_ASNS: "7473, 9506" } }, NOW + 5e6);
   assert.equal(res.status, 200); assert.equal(seen.length, 0);
+});
+
+import { cspOf, handleCsp } from "../trap.mjs";
+test("CSP reports keep only the rule and the blocked source, and drop extension noise", async () => {
+  const H = "fpcafe.albux.dev";
+  assert.deepEqual(cspOf({ "effective-directive": "script-src-elem", "blocked-uri": "https://evil.example/x.js?c=secret", "document-uri": "https://fpcafe.albux.dev/#menu" }, H), { dir: "script-src-elem", blocked: "evil.example" });
+  assert.deepEqual(cspOf({ effectiveDirective: "require-trusted-types-for", blockedURL: "trusted-types-sink", documentURL: "https://fpcafe.albux.dev/" }, H), { dir: "require-trusted-types-for", blocked: "trusted-types-sink" });
+  assert.equal(cspOf({ "effective-directive": "script-src", "blocked-uri": "chrome-extension://abc/x.js", "document-uri": "https://fpcafe.albux.dev/" }, H), null);
+  assert.equal(cspOf({ "effective-directive": "script-src", "blocked-uri": "inline", "document-uri": "https://other.example/" }, H), null, "reports about other sites are ignored");
+  assert.equal(cspOf({ "effective-directive": "<script>", "blocked-uri": "inline" }, H), null);
+
+  const db = fakeDb(); const seen = [];
+  db.prepare = (q) => ({ q, bind: (...b) => { seen.push([q, b]); return { q, b }; } });
+  const post = (body, ct = "application/csp-report") => new Request("https://fpcafe.albux.dev/api/csp", { method: "POST", body, headers: { "Content-Type": ct, "CF-Connecting-IP": "203.0.113.50" } });
+  const ok = JSON.stringify({ "csp-report": { "effective-directive": "script-src-elem", "blocked-uri": "https://evil.example/a.js", "document-uri": "https://fpcafe.albux.dev/" } });
+  assert.equal((await handleCsp(post(ok), { TRAP_SECRET: SECRET, DB: db }, NOW + 5e6)).status, 204);
+  assert.ok(seen.some(([q, b]) => q.startsWith("INSERT INTO trap_csp") && b[1] === "script-src-elem" && b[2] === "evil.example"));
+  const api = JSON.stringify([{ type: "csp-violation", body: { effectiveDirective: "require-trusted-types-for", blockedURL: "trusted-types-sink", documentURL: "https://fpcafe.albux.dev/" } }]);
+  await handleCsp(post(api, "application/reports+json"), { TRAP_SECRET: SECRET, DB: db }, NOW + 5e6);
+  assert.ok(seen.some(([, b]) => b[1] === "require-trusted-types-for"));
+  const n = seen.length;
+  assert.equal((await handleCsp(post("x".repeat(9000)), { TRAP_SECRET: SECRET, DB: db }, NOW + 5e6)).status, 204);
+  assert.equal((await handleCsp(post(ok, "text/plain"), { TRAP_SECRET: SECRET, DB: db }, NOW + 5e6)).status, 204);
+  assert.equal(seen.length, n, "oversized or wrong-type reports are not stored");
+  assert.ok(!JSON.stringify(seen).includes("203.0.113.50"));
 });

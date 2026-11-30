@@ -1,5 +1,5 @@
 // Café shop: hats for your shift partner, themes, snacks and a sticker capsule machine. Beans can't be bought.
-import { $, h, html, put, esc, toast, fmtNum, on } from "../core.js";
+import { $, h, html, put, esc, toast, fmtNum, on, setHTML } from "../core.js";
 import { snackArt } from "../snackart.js";
 import { sfx, sting } from "../audio.js";
 import { beans, spend, inv, saveInv, profile } from "../state.js";
@@ -34,11 +34,11 @@ export function show() { render(); }
 function render() {
   if (!$("#shopList")) return;
   $("#shopBeans").textContent = fmtNum(beans);
-  const I = inv(); $("#buddyPrev").innerHTML = mascot(profile().buddy, I.hat, "happy", false);
+  const I = inv(); setHTML($("#buddyPrev"), mascot(profile().buddy, I.hat, "happy", false));
   const cats = [["hat", "Hats for your shift partner"], ["theme", "Themes"], ["snack", "Snacks"]];
   put($("#shopList"), cats.map(([cat, title]) => h("div.panel", h("div.ph", h("h3", title)), h("div.shopgrid", SHOP.filter((s) => s.cat === cat).map((s) => {
     const owned = I.owned.includes(s.id); const active = I.hat === s.id || I.theme === s.id;
-    const art = h("span.shopart"); if (cat === "hat") art.innerHTML = `<svg viewBox="0 0 80 80" aria-hidden="true">${hatArt(s.id)}</svg>`; else if (cat === "theme") art.classList.add("sw-" + s.id); else art.append(snackArt(s.id));
+    const art = h("span.shopart"); if (cat === "hat") setHTML(art, `<svg viewBox="0 0 80 80" aria-hidden="true">${hatArt(s.id)}</svg>`); else if (cat === "theme") art.classList.add("sw-" + s.id); else art.append(snackArt(s.id));
     const btn = h("button.btn.sm" + (active ? ".on" : ""), { onclick: () => buy(s) }, cat === "snack" ? `Buy · ${s.c}` : owned ? (active ? "Take off" : "Use") : `Buy · ${s.c}`);
     return h("div.shopitem" + (owned ? ".owned" : ""), art, h("b", s.n), s.d ? h("span.muted.small", s.d) : null, btn);
   })))));
@@ -58,7 +58,7 @@ function machine() {
     if (busy) return; if (!spend(15)) return toast("You need 15 beans for a capsule.");
     busy = true; sfx("whoosh"); out.textContent = "Rattle rattle…";
     setTimeout(() => { const s = roll(); const I = inv(); const st = { ...I.stickers }; const dupe = !!st[s.id]; st[s.id] = (st[s.id] || 0) + 1; saveInv({ stickers: st });
-      out.innerHTML = stickerSVG(s, false); out.append(h("p", h("b", s.n), ` · ${RARITY[s.r][0]}${dupe ? " (duplicate)" : ""}`)); sting(s.r === "l" ? "level" : "win"); busy = false; $("#shopBeans").textContent = fmtNum(beans); }, 900);
+      setHTML(out, stickerSVG(s, false)); out.append(h("p", h("b", s.n), ` · ${RARITY[s.r][0]}${dupe ? " (duplicate)" : ""}`)); sting(s.r === "l" ? "level" : "win"); busy = false; $("#shopBeans").textContent = fmtNum(beans); }, 900);
   } }, "Insert 15 beans");
   put($("#machine"), btn, out);
 }

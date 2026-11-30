@@ -74,15 +74,17 @@ export function card(c, { fresh = false } = {}) {
   const starred = watchlist().includes(c.id);
   const star = h("button.star" + (starred ? ".on" : ""), { "aria-pressed": String(starred), "aria-label": `Watch ${c.id}`, title: "Add to your watchlist" }, starred ? "★" : "☆");
   star.addEventListener("click", (e) => { e.stopPropagation(); const on = toggleWatch(c.id); star.classList.toggle("on", on); star.textContent = on ? "★" : "☆"; star.setAttribute("aria-pressed", String(on)); sfx(on ? "coin" : "tick"); });
-  const el = h("article.mcard.cve", { tabindex: "0", role: "button", "aria-label": `${c.id}: ${c.title || productName(c)}` },
+  // The title is the keyboard and screen-reader way in; clicking anywhere on the card also opens it.
+  // (The card itself isn't a button, because it contains the watch button and buttons can't nest.)
+  const el = h("article.mcard.cve",
     h("div.mc-top", h("span.mono.cid", c.id), fresh ? h("span.pill.p-new", "new") : null, h("span.grow"), star),
-    h("h3", c.title || `${productName(c)} vulnerability`),
+    h("h3", h("button.mc-open", { type: "button", "aria-label": `${c.id}: ${c.title || productName(c)}. Open details` }, c.title || `${productName(c)} vulnerability`)),
     h("p.mc-prod.muted", [c.vendor, c.product].filter(Boolean).join(" · ")),
     h("p.roast", roast(c)),
     h("div.pills", h("span.pill.stp." + cls, st), sevPill(c), epssPill(c), isEdge(c) ? h("span.pill.p-high", "edge") : null,
       c.date ? h("span.pill.p-unk", c.kev ? `KEV ${when(c.date)}` : `published ${when(c.date)}`) : null));
   const open = () => detail(c);
-  el.addEventListener("click", open); el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  el.addEventListener("click", open);   // the title button's own click bubbles up to here
   return el;
 }
 

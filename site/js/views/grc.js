@@ -100,7 +100,7 @@ function riskTab(body) {
         h("section.panel", h("div.ph", h("h3", "My risk register"), h("span.muted.small", { id: "grcRegN" })), h("div", { id: "grcHeat" }),
           h("p.muted.small", "Saved in this browser only. Nothing is sent anywhere.")),
         h("section.panel", h("div.ph", h("h3", "Words you'll hear")),
-          searchBox("grcGq", "Search terms", "", (v) => glossary(v)), h("dl.grc-gloss", { id: "grcGloss" })))),
+          searchBox("grcGq", "Search terms", "", (v) => glossary(v)), h("dl.grc-gloss", { id: "grcGloss", tabindex: "0", "aria-label": "Glossary of risk and compliance terms" })))),
     h("section.panel.grc-reg", { "aria-labelledby": "grcRegH" }, h("div.ph", h("h3", { id: "grcRegH" }, "Register"), h("div.row", { id: "grcRegBtns" })), h("div", { id: "grcReg" }), h("div", { id: "grcAdd" })));
   signalsUI(); library(); register(); glossary("");
 }

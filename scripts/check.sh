@@ -33,6 +33,7 @@ if ls $S/data/*.json >/dev/null 2>&1; then python3 pipeline/refresh.py --out $S/
 for h in Content-Security-Policy Strict-Transport-Security X-Content-Type-Options frame-ancestors Permissions-Policy; do
   grep -q "$h" $S/_headers && ok "_headers has $h" || bad "_headers missing $h"
 done
+if grep -q "require-trusted-types-for 'script'" $S/_headers; then ok "_headers enforces Trusted Types"; else bad "_headers must enforce Trusted Types"; fi
 # 7. security.txt present and not expired
 f=$S/.well-known/security.txt
 if [ -f "$f" ]; then

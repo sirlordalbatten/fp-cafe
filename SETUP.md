@@ -111,7 +111,7 @@ Five hosts that are linked from nowhere: `vpn-test`, `grafana`, `staging-api`, `
 
    Deploy. Wrangler creates the five custom domains, their DNS records and certificates. If the build log says it can't create a custom domain, open the Worker → **Settings → Domains & Routes → Add → Custom domain** and add the five names by hand.
 3. **The secret.** Worker → **Settings → Variables and Secrets → Add → Secret** `TRAP_SECRET`, with the **same value** as on the Pages project, so keys handed out on a decoy can be checked on the main site. Cloudflare can't show a saved secret, so if you didn't keep it, make a new one and set it on both (then **Retry deployment** on Pages).
-4. **Check:** `curl -s https://vpn-test.albux.dev/ | head -3` shows a sign-in page. The Honeypot tab's **Discovery clock** fills in once each certificate reaches the logs (usually within an hour) and each host gets its first probe.
+4. **Check:** `curl -s https://vpn-test.albux.dev/ | head -3` shows a small "not available from the public internet" page. The Honeypot tab's **Discovery clock** fills in once each certificate reaches the logs (usually within an hour) and each host gets its first probe.
 
 The clock reads certificate times from Cert Spotter's public API at most every 30 minutes. Set the Pages variable `DECOY_ZONE` only if your domain isn't `albux.dev`.
 

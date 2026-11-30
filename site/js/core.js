@@ -39,7 +39,25 @@ export const icon = (name, cls = "ic") => {
   u.setAttribute("href", "#i-" + name); s.append(u); return s;
 };
 /** Trusted, static markup written in this repo (never data). */
-export function html(el, markup) { el.innerHTML = markup; widths(el); return el; }
+// ---- Trusted Types ----
+// The CSP says require-trusted-types-for 'script', so the browser refuses to turn any string into HTML unless
+// it came through a policy created here. Only these few functions can write HTML, which makes them the one
+// place to review. Our templates never contain scripts or inline handlers, so anything that does is refused.
+const TT = globalThis.trustedTypes;
+const UNSAFE = /<script|<iframe|\son[a-z]+\s*=|javascript:/i;
+const htmlPolicy = TT?.createPolicy ? TT.createPolicy("fpcafe", { createHTML: (s) => { if (UNSAFE.test(s)) throw new TypeError("Refused to insert HTML with script in it"); return s; } }) : null;
+// XML parsed for the log analyser (DOMParser with an XML type never runs scripts, and logs may legitimately
+// contain attack strings), so it gets its own policy without the script check.
+const xmlPolicy = TT?.createPolicy ? TT.createPolicy("fpcafe-xml", { createHTML: (s) => s }) : null;
+// Anything else (for example a third-party script) that tries to set HTML or load a script by URL hits this
+// default policy: Cloudflare's analytics script is allowed, everything else is refused and reported.
+if (TT?.createPolicy && !TT.defaultPolicy) {
+  try { TT.createPolicy("default", { createScriptURL: (u) => { if (/^https:\/\/static\.cloudflareinsights\.com\//.test(u)) return u; throw new TypeError("Refused to load script " + String(u).slice(0, 80)); } }); } catch { /* already defined */ }
+}
+export const trustedHTML = (s) => (htmlPolicy ? htmlPolicy.createHTML(String(s)) : String(s));
+export const trustedXML = (s) => (xmlPolicy ? xmlPolicy.createHTML(String(s)) : String(s));
+export function setHTML(el, markup) { el.innerHTML = trustedHTML(markup); return el; }
+export function html(el, markup) { el.innerHTML = trustedHTML(markup); widths(el); return el; }
 /** Width/height for bars without inline style attributes (CSP style-src 'self'). */
 export function widths(root = document) {
   for (const el of root.querySelectorAll("[data-w]")) el.style.width = Math.max(0, Math.min(100, +el.dataset.w || 0)) + "%";

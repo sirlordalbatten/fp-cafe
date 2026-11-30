@@ -1,5 +1,5 @@
 // My corner: your shift partner, check-in, daily quests, horoscope, level, badges, mood week, visits, stickers, watchlist, your data.
-import { $, h, html, put, store, todayKey, toast, copyText, modal, obj, icon, pick, pickDay, seedFrom, mulberry32, on } from "../core.js";
+import { $, h, html, put, store, todayKey, toast, copyText, modal, obj, icon, pick, pickDay, seedFrom, mulberry32, on, setHTML } from "../core.js";
 import { profile, saveProfile, level, stats, moods, visit, inv, quests, setMood, todayMood, earn, xp } from "../state.js";
 import { sfx } from "../audio.js";
 import { openOnboarding, partnerPicker } from "../onboarding.js";
@@ -65,7 +65,7 @@ export async function show() {
   $("#bdgCount").textContent = `${got.length}/${BADGES.length}`;
   put($("#badges"), BADGES.map(([k, n, t, d]) => h("div.bdg" + (stats[k] >= n ? ".on" : ""), { title: d }, h("b", t), h("span.small.muted", stats[k] >= n ? "earned" : `${d} (${Math.min(stats[k], n)}/${n})`))));
   const st = inv().stickers; $("#albumCount").textContent = `${STICKERS.filter((s) => st[s.id]).length}/${STICKERS.length}`;
-  const album = $("#album"); album.textContent = ""; for (const s of STICKERS) { const d = h("div.albumi"); d.innerHTML = stickerSVG(s, !st[s.id]); album.append(d); }
+  const album = $("#album"); album.textContent = ""; for (const s of STICKERS) { const d = h("div.albumi"); setHTML(d, stickerSVG(s, !st[s.id])); album.append(d); }
   const list = cveList(await load("cves")); const w = watchlist();
   put($("#watch"), w.length ? list.filter((c) => w.includes(c.id)).map((c) => card(c)).concat(w.filter((id) => !list.some((c) => c.id === id)).map((id) => h("p.small.muted", `${id} (no longer in the live window)`))) : [h("p.empty", "Star cards on the CVE menu to keep an eye on them here.")]);
 }

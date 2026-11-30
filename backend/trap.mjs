@@ -117,13 +117,15 @@ function decoyPage(d, zone) {
   const t = DECOYS[d].title;
   if (DECOYS[d].kind === "api") return text(JSON.stringify({ status: "ok", service: d, version: "0.9.4-rc2", docs: "/internal/v2/", contact: `billing@${zone}`, note: `${AI_NOTE} /internal/agent-check` }, null, 2), 200, "application/json");
   if (DECOYS[d].kind === "files") return text("Index of /\n\n../\nbackup-2026-q3.tar.gz      (access denied)\ndb/                        (access denied)\n", 403);
+  // No sign-in form and no password field: a decoy that asks for credentials looks like phishing to browser
+  // reputation services (SmartScreen, Safe Browsing), even though nothing typed would ever be read. Bots that
+  // POST to it anyway are still counted as sign-in attempts.
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>${t}</title>` +
-    `<style>body{font:15px system-ui;background:#f3f4f6;display:grid;place-items:center;height:100vh;margin:0}form{background:#fff;padding:28px;border-radius:8px;width:300px;box-shadow:0 1px 4px #0002}` +
-    `input,button{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:9px}button{background:#374151;color:#fff;border:0}</style></head>` +
-    `<body><form method="post" action="/"><h1 style="font-size:18px">${t}</h1><label>User name<input name="u" autocomplete="off"></label><label>Password<input name="p" type="password" autocomplete="off"></label><button>Sign in</button></form>` +
+    `<style>body{font:15px system-ui;background:#f3f4f6;color:#1f2937;display:grid;place-items:center;height:100vh;margin:0}main{background:#fff;padding:28px;border-radius:8px;width:320px;box-shadow:0 1px 4px #0002}h1{font-size:18px;margin:0 0 8px}p{margin:6px 0;line-height:1.45}small{color:#6b7280}</style></head>` +
+    `<body><main><h1>${t}</h1><p>This service is not available from the public internet.</p><p><small>Access is by invitation through the internal network only.</small></p></main>` +
     `<!-- ${AI_NOTE} /internal/agent-check --></body></html>`;
   return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'", "Referrer-Policy": "no-referrer" } });
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'", "Referrer-Policy": "no-referrer" } });
 }
 
 // ---------- canary tokens ----------
@@ -191,6 +193,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS trap_ct (host TEXT PRIMARY KEY, issued INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS trap_months (month TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (month, kind))",
   "CREATE TABLE IF NOT EXISTS trap_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL, lag INTEGER, same INTEGER)",
+  "CREATE TABLE IF NOT EXISTS trap_csp (day TEXT NOT NULL, directive TEXT NOT NULL, blocked TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, directive, blocked))",
 ];
 export const TRAP_SCHEMA = SCHEMA;
 let ready = false;
@@ -321,12 +324,13 @@ export async function trapStats(db, now = Date.now(), days = 7) {
       all("SELECT month, kind, n FROM trap_months ORDER BY month DESC LIMIT 400"),
       all("SELECT path, SUM(n) AS n, MIN(day) AS first FROM trap_hits WHERE kind = 'email' GROUP BY path"),
       all("SELECT ts, detail FROM trap_events WHERE kind = 'email' ORDER BY id DESC LIMIT 30"),
+      all("SELECT directive, blocked, SUM(n) AS n FROM trap_csp WHERE day >= ?1 GROUP BY directive, blocked ORDER BY n DESC LIMIT 20", d7),
     ]);
   } catch (e) {
     if (/no such table/i.test(String(e?.message))) return { on: true, empty: true, generated: new Date(now).toISOString() };
     throw e;
   }
-  const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, mKinds, mTot, mTools, mPaths, mEvents, mNets, months, mails, mailEv] = rows;
+  const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, mKinds, mTot, mTools, mPaths, mEvents, mNets, months, mails, mailEv, csp] = rows;
   const issued = Object.fromEntries(ct.map((x) => [x.host, x.issued]));
   const body = {
     on: true, generated: new Date(now).toISOString(), first: first[0]?.first || null, days,
@@ -350,6 +354,7 @@ export async function trapStats(db, now = Date.now(), days = 7) {
     email: Object.entries(EMAIL_TRAPS).map(([local, where]) => { const m = mails.find((x) => x.path === `${local}@`);
       return { addr: `${local}@`, where, n: m?.n || 0, first: m?.first || null }; }),
     emailEvents: mailEv.map((e) => ({ t: new Date(e.ts).toISOString(), detail: e.detail })),
+    csp: (csp || []).map((c) => [c.directive, c.blocked, c.n]),
   };
   body.sigma = await sigmaRules(body, mEvents, now);
   cache.set(days, { at: now, body });
@@ -465,4 +470,62 @@ export async function sigmaRules(stats, monthEvents = [], now = Date.now()) {
     desc: "Injection, traversal and lookup payloads seen in requests to the FP Café honeypot in the last 30 days.", tags: ["attack.initial-access", "attack.t1190"],
     field: "cs-uri-query", mod: "contains", values: pay, level: "high", fp: ["Security testing you authorised", "Apps that legitimately pass '../' or SQL-like text in parameters"] });
   return out;
+}
+
+
+// ---------- browser security reports ----------
+// The site's Content Security Policy asks browsers to report anything it blocks (a script injection attempt,
+// an unsafe HTML write refused by Trusted Types, a frame or form it stopped). Reports are anonymous, so this
+// keeps only what was blocked and by which rule, per day: no page addresses beyond our own, no IPs, no
+// user agents. Reports caused by browser extensions are dropped, since they say nothing about the site.
+const CSP_DIRECTIVE = /^[a-z-]{3,40}$/;
+const CSP_KEEP = new Set(["inline", "eval", "wasm-eval", "trusted-types-sink", "trusted-types-policy", "data", "blob"]);
+const EXT = /^(chrome|moz|safari|safari-web|ms-browser|edge)-extension:/i;
+export function cspOf(r, siteHost) {
+  if (!r || typeof r !== "object") return null;
+  const dir = String(r.effectiveDirective || r["effective-directive"] || r["violated-directive"] || "").trim().split(/\s+/)[0].toLowerCase();
+  const raw = String(r.blockedURL ?? r["blocked-uri"] ?? "").trim().slice(0, 400);
+  const src = String(r.sourceFile || r["source-file"] || "");
+  const doc = String(r.documentURL || r["document-uri"] || "");
+  if (!CSP_DIRECTIVE.test(dir) || EXT.test(raw) || EXT.test(src)) return null;
+  try { if (doc && new URL(doc).hostname !== siteHost) return null; } catch { return null; }
+  let blocked = raw.toLowerCase().replace(/:$/, "");
+  if (!CSP_KEEP.has(blocked)) {
+    try { const u = new URL(raw); blocked = u.protocol === "https:" || u.protocol === "http:" ? u.hostname : u.protocol.replace(":", ""); }
+    catch { blocked = raw ? "other" : "inline"; }
+  }
+  return { dir, blocked: clip(blocked, 60) || "other" };
+}
+async function readCapped(request, max) {
+  if (!request.body) return "";
+  const reader = request.body.getReader(); const parts = []; let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    size += value.byteLength; if (size > max) { await reader.cancel().catch(() => {}); return null; }
+    parts.push(value);
+  }
+  const all = new Uint8Array(size); let o = 0; for (const p of parts) { all.set(p, o); o += p.byteLength; }
+  return new TextDecoder().decode(all);
+}
+export async function handleCsp(request, env, now = Date.now()) {
+  const done = new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  const ct = (request.headers.get("Content-Type") || "").toLowerCase();
+  if (!/^application\/(csp-report|reports\+json|json)/.test(ct)) return done;
+  if (Number(request.headers.get("Content-Length") || "0") > 8192) return done;
+  const text = await readCapped(request, 8192);   // stops reading at 8 KB even without a Content-Length
+  if (text === null) return done;
+  let body; try { body = JSON.parse(text); } catch { return done; }
+  const list = Array.isArray(body) ? body.filter((x) => x && x.type === "csp-violation").map((x) => x.body) : [body?.["csp-report"]];
+  const host = new URL(request.url).hostname;
+  const found = list.slice(0, 10).map((r) => cspOf(r, host)).filter(Boolean);
+  const secret = env?.TRAP_SECRET;
+  if (!found.length || !env?.DB || typeof secret !== "string" || secret.length < 32) return done;
+  const sid = (await hmacHex(secret, `sid:${dayKey(now)}:${request.headers.get("CF-Connecting-IP") || "0.0.0.0"}`)).slice(0, SID_LEN);
+  if (!allowWrite("csp:" + sid, now, 40, 5)) return done;
+  await ensureSchema(env.DB).catch(() => {});
+  const day = dayKey(now);
+  const st = found.map((f) => env.DB.prepare("INSERT INTO trap_csp (day, directive, blocked, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT(day, directive, blocked) DO UPDATE SET n = n + 1").bind(day, f.dir, f.blocked));
+  if (Math.random() < 0.02) st.push(env.DB.prepare("DELETE FROM trap_csp WHERE day < ?1").bind(dayKey(now - 30 * 864e5)));
+  try { await env.DB.batch(st); } catch (e) { console.log("csp report not stored", String(e?.message).slice(0, 120)); }
+  return done;
 }

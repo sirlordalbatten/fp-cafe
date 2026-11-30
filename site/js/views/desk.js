@@ -1,5 +1,5 @@
 // The desk: tickets walk in all day. Route them, bounce what isn't yours, keep the CISO calm.
-import { $, h, html, put, store, arr, obj, num, str, pick, fresh, rnd, toast, on, emit, typeText, todayKey, shuffle } from "../core.js";
+import { $, h, html, put, store, arr, obj, num, str, pick, fresh, rnd, toast, on, emit, typeText, todayKey, shuffle, setHTML } from "../core.js";
 import { sfx, sfx2, sting } from "../audio.js";
 import { avatar } from "../art.js";
 import { bump, earn, xp, today } from "../state.js";
@@ -108,7 +108,7 @@ function renderQueue() {
     f.ok ? h("p", h("b", f.right), ". ", f.why) : [h("p", "You picked ", h("b", f.picked), ". The right call was ", h("b", f.right), "."), h("p", f.wrong ? f.wrong + " " : "", f.why)]));
   if (!q.length) { put(box, fb, h("p.empty", "Inbox zero. Nobody believes you, but well done.")); glide(box, before); return; }
   put(box, fb, q.map((t) => {
-    const p = who(t); const av = h("span.av"); av.innerHTML = avatar(p.a, 44);
+    const p = who(t); const av = h("span.av"); setHTML(av, avatar(p.a, 44));
     return h("article.ticket", { dataset: { id: t.id } },
       h("div.tk-head", av, h("div", h("b", p.n), h("span.muted", ` · ${p.t} · ${CH_LABEL[t.ch]}`), p.q ? h("p.muted.small", p.q) : null)),
       h("p.tk-msg", t.m),
@@ -151,7 +151,7 @@ function route(t, k) {
 function renderCiso() {
   const box = $("#cisoBox"); if (!box) return;
   const st = CISO_STATES.find((s) => ciso >= s[0]) || CISO_STATES[CISO_STATES.length - 1];
-  const av = h("span.av"); av.innerHTML = avatar({ ...CAST.ciso.a, mood: ciso < 40 ? "angry" : ciso > 75 ? "smug" : "" }, 56);
+  const av = h("span.av"); setHTML(av, avatar({ ...CAST.ciso.a, mood: ciso < 40 ? "angry" : ciso > 75 ? "smug" : "" }, 56));
   put(box, h("div.ciso", av, h("div", h("b", st[1]), h("div.bar.ciso-bar", h("i", { "data-w": ciso, class: ciso < 40 ? "low" : "" })), h("p.muted.small", `Patience ${Math.round(ciso)}%. Right answers and coffee help.`))));
 }
 function renderStats() {

@@ -23,6 +23,8 @@ const STACK = [
 ];
 const SECURITY = [
   "Content security policy blocks inline scripts, inline styles, frames and form posts.",
+  "Trusted Types: the browser refuses any HTML that didn't pass through one small, reviewed piece of code.",
+  "Third-party build actions are pinned to exact versions, so a hijacked dependency can't slip in.",
   "Everything from outside is validated twice: when the pipeline fetches it and again in your browser.",
   "Data from feeds is added to the page as text, never as HTML.",
   "No logins, cookies or trackers. Your progress stays in your browser.",

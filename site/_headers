@@ -1,8 +1,11 @@
 # Cloudflare Pages security headers for FP Café.
 # Static files plus a small same-origin API (/api/*, Pages Functions, which set their own headers).
 # The only third-party origin is Cloudflare Web Analytics (cookieless), allowed by exact hostname.
+# Trusted Types: HTML can only be written through the policies in js/core.js. Blocked attempts are reported to
+# /api/csp and counted on the Honeypot tab.
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types fpcafe fpcafe-xml default; report-uri /api/csp; report-to csp
+  Reporting-Endpoints: csp="https://fpcafe.albux.dev/api/csp"
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
@@ -28,3 +31,8 @@
 /data/*
   Cache-Control: public, max-age=300
   X-Robots-Tag: noindex
+# Link preview image: other sites (LinkedIn, Slack, Teams) show it, so it may be loaded cross-origin.
+/og.png
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=86400

@@ -1,5 +1,5 @@
 // Password lab: strength checker that explains why, a passphrase generator, and a daily "crack a colleague".
-import { $, h, html, put, store, todayKey, dayNum, rnd, copyText } from "../core.js";
+import { $, h, html, put, store, todayKey, dayNum, rnd, copyText, setHTML } from "../core.js";
 import { sfx, sting } from "../audio.js";
 import { bump, earn, xp } from "../state.js";
 import { avatar } from "../art.js";
@@ -101,7 +101,7 @@ const mask = (pw, show) => [...pw].map((ch, i) => (show.has(i) ? ch : /[a-zA-Z]/
 function crack() {
   const c = CRACK[((dayNum() * 5) % CRACK.length + CRACK.length) % CRACK.length]; const person = CAST[c.who] || CAST.kevin;
   const key = "crack_" + todayKey(); let solved = store.get(key, false) === true; let tries = Number(store.get(key + "_n", 0)) || 0;   // tries = wrong guesses only
-  const av = h("span.av"); av.innerHTML = avatar(person.a, 56);
+  const av = h("span.av"); setHTML(av, avatar(person.a, 56));
   const inp = h("input.search", { type: "text", placeholder: "Your guess", autocomplete: "off", spellcheck: "false", "aria-label": "Password guess" });
   const btn = h("button.btn.sm", { type: "button" }, "Guess");
   const out = h("p", { "aria-live": "polite" }); const clues = h("ol.clues"); const maskEl = h("div.pwmask", { "aria-label": "Password shape" });

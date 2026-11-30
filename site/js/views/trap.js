@@ -124,7 +124,7 @@ function render() {
       h("section.panel", h("div.ph", h("h3", "Tools")), bars(pairs(d.tools))),
       h("section.panel", h("div.ph", h("h3", "Networks")), bars(arr(d.networks).map((x) => [x.name ? str(x.name, 40) : `AS${num(x.asn, 0, 0)}`, num(x.n, 0, 0)]))),
       h("section.panel", h("div.ph", h("h3", "Countries")), bars(pairs(d.countries), cc))),
-    discovery(d), mailTraps(d), findings(d), sigma(d), sinceLaunch(d),
+    discovery(d), mailTraps(d), findings(d), sigma(d), navigator(d), blocked(d), sinceLaunch(d),
     h("div.tr-grid",
       h("section.panel", h("div.ph", h("h3", "AI agents caught")),
         agents.length ? moreList(agents.map((e) => h("li", h("b", e.detail === "agent posing as a browser" ? "An AI agent posing as a browser" : `An AI agent (${e.detail})`), h("span", ` from ${net(e)}, ${cc(e.cc)}`), h("time.muted.small", ` ${ago(e.t)}`))))
@@ -182,8 +182,8 @@ function findings(d) {
     h("ul.tr-ev", L.map((l) => h("li", l))));
 }
 // ---------- Sigma rules ----------
-function save(name, body) {
-  const a = h("a", { download: name }); a.setAttribute("href", URL.createObjectURL(new Blob([body], { type: "text/yaml" })));   // blob: URL we just made ourselves
+function save(name, body, type = "text/yaml") {
+  const a = h("a", { download: name }); a.setAttribute("href", URL.createObjectURL(new Blob([body], { type })));   // blob: URL we just made ourselves
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 function sigma(d) {
@@ -193,6 +193,52 @@ function sigma(d) {
     h("p.muted.small", "Sigma rules for web server logs, rebuilt every minute from what the traps actually saw. Convert them for Splunk, Sentinel, Elastic or Google SecOps with sigma-cli, then test them on your own logs before you turn them on."),
     h("div.tr-sig", rules.map((r) => h("details", h("summary", h("b", r.title), h("span.muted.small", ` ${r.file}`)), h("pre.tr-yaml", r.yaml),
       h("div.row", h("button.btn.sm", { type: "button", onclick: () => copyText(r.yaml, "Rule copied") }, "Copy"), h("button.btn.ghost.sm", { type: "button", onclick: () => save(r.file, r.yaml) }, "Download"))))));
+}
+
+// ---------- MITRE ATT&CK Navigator layer ----------
+// Turns this range's catches into a layer file for MITRE's ATT&CK Navigator, so the techniques attackers
+// actually used against this site light up on the real matrix. Built in the browser from the numbers above.
+function navLayer(d) {
+  const by = new Map();
+  for (const k of arr(d.kinds)) { const id = str(arr(k.attack)[0], 12); if (!/^T\d{4}(\.\d{3})?$/.test(id)) continue;
+    const e = by.get(id) || { n: 0, what: new Set() }; e.n += num(k.n, 0, 0); e.what.add(KIND[k.kind] || str(k.kind, 30)); by.set(id, e); }
+  if (!by.size) return null;
+  const max = Math.max(...[...by.values()].map((e) => e.n));
+  const techniques = [];
+  for (const [id, e] of by) {
+    techniques.push({ techniqueID: id, score: e.n, comment: `${fmtNum(e.n)} hits: ${[...e.what].join(", ")}`, enabled: true, showSubtechniques: false });
+    if (id.includes(".") && !by.has(id.split(".")[0])) techniques.push({ techniqueID: id.split(".")[0], showSubtechniques: true, enabled: true });
+  }
+  return { name: `FP Café honeypot, last ${RANGE[days] || days + " days"}`, versions: { layer: "4.5", navigator: "5.1.0" }, domain: "enterprise-attack",
+    description: `Techniques seen by the FP Café honeypot (https://fpcafe.albux.dev/#trap). Generated ${new Date().toISOString().slice(0, 16)}Z. Counts are hits; no IP addresses are kept.`,
+    sorting: 3, hideDisabled: false, techniques, gradient: { colors: ["#fff3d6", "#f5b841", "#e5484d"], minValue: 0, maxValue: max },
+    legendItems: [], metadata: [{ name: "source", value: "https://fpcafe.albux.dev/#trap" }], showTacticRowBackground: false, selectTechniquesAcrossTactics: true };
+}
+function navigator(d) {
+  const layer = navLayer(d); if (!layer) return null;
+  const ids = layer.techniques.filter((t) => t.score).map((t) => t.techniqueID);
+  return h("section.panel", { id: "trNav" }, h("div.ph", h("h3", "See it on the ATT&CK matrix"),
+      h("button.btn.ghost.sm", { type: "button", onclick: () => save(`fpcafe-honeypot-${days}d.json`, JSON.stringify(layer, null, 2), "application/json") }, "Download layer")),
+    h("p.muted.small", `${ids.length} technique${ids.length === 1 ? "" : "s"} seen in the last ${RANGE[days] || days + " days"}: ${ids.join(", ")}. Open MITRE's ATT&CK Navigator, choose "Open Existing Layer", then "Upload from local", and pick the file. Darker cells were hit more often.`),
+    h("p.small", ext("https://mitre-attack.github.io/attack-navigator/", "Open ATT&CK Navigator")));
+}
+
+// ---------- browser security reports ----------
+const CSP_WHAT = (dir, src) => {
+  if (dir === "require-trusted-types-for" || dir === "trusted-types") return "Unsafe HTML write refused (Trusted Types)";
+  if (dir.startsWith("script-src")) return src === "inline" ? "Inline script refused" : src === "eval" ? "Code evaluation (eval) refused" : `Script from ${src} refused`;
+  if (dir.startsWith("style-src")) return src === "inline" ? "Inline style refused" : `Style from ${src} refused`;
+  if (dir === "frame-ancestors") return "Someone tried to put the site in a frame";
+  if (dir === "connect-src") return `Connection to ${src} refused`;
+  if (dir === "img-src") return `Image from ${src} refused`;
+  if (dir === "form-action") return `Form posting to ${src} refused`;
+  return `${dir}: ${src}`;
+};
+function blocked(d) {
+  const rows = arr(d.csp).filter(Array.isArray).map(([dir, src, n]) => [CSP_WHAT(str(dir, 40), str(src, 60)), num(n, 0, 0)]);
+  return h("section.panel", { id: "trCsp" }, h("div.ph", h("h3", "Blocked by visitors' browsers"), h("span.muted.small", RANGE[days] || "")),
+    h("p.muted.small", "The site's security policy tells browsers to block injected scripts, unsafe HTML and framing, and to report it here. Only the rule and what was blocked are kept. Reports caused by browser extensions are ignored."),
+    rows.length ? bars(rows) : h("p.small", "Nothing blocked in this range. That's the goal."));
 }
 
 // ---------- full activity log ----------

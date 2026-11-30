@@ -1,3 +1,4 @@
+import { trustedXML } from "./core.js";
 // Log parser for the Toolbox. Turns pasted raw logs into rows with the fields an analyst needs,
 // whatever the source. Runs only in the browser and never evaluates anything it reads.
 
@@ -82,7 +83,7 @@ function parseJson(text) {
 }
 function parseXml(text) {
   if (!/<Event[\s>]/.test(text)) return null;
-  const doc = new DOMParser().parseFromString(`<Events>${text.replace(/<\?xml[^>]*\?>/g, "")}</Events>`, "application/xml");
+  const doc = new DOMParser().parseFromString(trustedXML(`<Events>${text.replace(/<\?xml[^>]*\?>/g, "")}</Events>`), "application/xml");
   if (doc.querySelector("parsererror")) return null;
   const rows = [];
   for (const ev of doc.getElementsByTagName("Event")) {

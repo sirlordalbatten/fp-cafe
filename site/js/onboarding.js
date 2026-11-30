@@ -1,5 +1,5 @@
 // First-visit setup. Everything stays in this browser.
-import { h, modal, toast, store } from "./core.js";
+import { h, modal, toast, store, setHTML } from "./core.js";
 import { profile, saveProfile, earn } from "./state.js";
 import { mascot } from "./art.js";
 import { ROLES, SIEMS, VENDORS, BUDDIES } from "./content/legacy.js";
@@ -27,7 +27,7 @@ export function openOnboarding() {
   const buddies = h("div.opt.buddies");
   for (const [k, b] of Object.entries(BUDDIES)) {
     const btn = h("button" + (k === buddy ? ".on" : ""), { type: "button", title: b.d, "aria-pressed": String(k === buddy) });
-    const art = h("span.bart"); art.innerHTML = mascot(k, "", "ok", false);
+    const art = h("span.bart"); setHTML(art, mascot(k, "", "ok", false));
     btn.append(art, h("b", b.n), h("span.bd", b.d));
     btn.addEventListener("click", () => { buddy = k; [...buddies.children].forEach((x) => { x.classList.toggle("on", x === btn); x.setAttribute("aria-pressed", String(x === btn)); }); sfx("pop"); });
     buddies.append(btn);
@@ -52,7 +52,7 @@ export function openOnboarding() {
 export function partnerPicker(cur, onPick) {
   const wrap = h("div.opt.buddies.team", { role: "radiogroup", "aria-label": "Shift partner" });
   for (const [k, b] of Object.entries(BUDDIES)) {
-    const art = h("span.bart.mascot"); art.innerHTML = mascot(k, "", "ok", false);
+    const art = h("span.bart.mascot"); setHTML(art, mascot(k, "", "ok", false));
     const btn = h("button" + (k === cur ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(k === cur) }, art, h("b", b.n), h("span.bd", b.d));
     btn.addEventListener("click", () => { [...wrap.children].forEach((x) => { x.classList.toggle("on", x === btn); x.setAttribute("aria-checked", String(x === btn)); }); sfx("pop"); onPick(k); });
     wrap.append(btn);

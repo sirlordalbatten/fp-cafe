@@ -1070,3 +1070,16 @@ footer.site-foot{display:block;margin-top:48px;padding:28px 0 18px;border-top:1p
 #flapRows:empty{min-height:290px}
 #trBody:empty{min-height:70vh}
 .ab-inl{color:var(--phos)}
+/* v6.14: hold space on the AI lab while feeds load (CLS) */
+#aiKpis:empty{min-height:96px}
+#aiFeed:empty{min-height:420px}
+#aiCves:empty,#aiAdv:empty{min-height:150px}
+#mcpList:empty{min-height:200px}
+/* v6.14 accessibility fixes */
+.mc-open{all:unset;cursor:pointer;color:inherit;font:inherit;text-align:left;display:inline}
+.mc-open:focus-visible{outline:2px solid var(--phos);outline-offset:3px;border-radius:3px}
+.mcard.cve{cursor:pointer}
+.pill.stp.st-red{background:#C2313C}
+.ticker .muted{color:#34432A}
+.sf-small a{text-decoration:underline;text-underline-offset:2px}
+.ab-contact a,.ab-mail a{text-decoration:underline;text-underline-offset:2px}
