@@ -204,10 +204,11 @@ function navLayer(d) {
     const e = by.get(id) || { n: 0, what: new Set() }; e.n += num(k.n, 0, 0); e.what.add(KIND[k.kind] || str(k.kind, 30)); by.set(id, e); }
   if (!by.size) return null;
   const max = Math.max(...[...by.values()].map((e) => e.n));
-  const techniques = [];
+  const techniques = [], parents = new Set();
   for (const [id, e] of by) {
-    techniques.push({ techniqueID: id, score: e.n, comment: `${fmtNum(e.n)} hits: ${[...e.what].join(", ")}`, enabled: true, showSubtechniques: false });
-    if (id.includes(".") && !by.has(id.split(".")[0])) techniques.push({ techniqueID: id.split(".")[0], showSubtechniques: true, enabled: true });
+    techniques.push({ techniqueID: id, score: e.n, comment: `${fmtNum(e.n)} hit${e.n === 1 ? "" : "s"}: ${[...e.what].join(", ")}`, enabled: true, showSubtechniques: false });
+    const parent = id.split(".")[0];   // expand the parent once, so its sub-technique is visible in the matrix
+    if (id.includes(".") && !by.has(parent) && !parents.has(parent)) { parents.add(parent); techniques.push({ techniqueID: parent, showSubtechniques: true, enabled: true }); }
   }
   return { name: `FP Café honeypot, last ${RANGE[days] || days + " days"}`, versions: { layer: "4.5", navigator: "5.1.0" }, domain: "enterprise-attack",
     description: `Techniques seen by the FP Café honeypot (https://fpcafe.albux.dev/#trap). Generated ${new Date().toISOString().slice(0, 16)}Z. Counts are hits; no IP addresses are kept.`,
