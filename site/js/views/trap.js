@@ -219,9 +219,9 @@ function navigator(d) {
   const layer = navLayer(d); if (!layer) return null;
   const ids = layer.techniques.filter((t) => t.score).map((t) => t.techniqueID);
   return h("section.panel", { id: "trNav" }, h("div.ph", h("h3", "See it on the ATT&CK matrix"),
-      h("button.btn.ghost.sm", { type: "button", onclick: () => save(`fpcafe-honeypot-${days}d.json`, JSON.stringify(layer, null, 2), "application/json") }, "Download layer")),
-    h("p.muted.small", `${ids.length} technique${ids.length === 1 ? "" : "s"} seen in the last ${RANGE[days] || days + " days"}: ${ids.join(", ")}. Open MITRE's ATT&CK Navigator, choose "Open Existing Layer", then "Upload from local", and pick the file. Darker cells were hit more often.`),
-    h("p.small", ext("https://mitre-attack.github.io/attack-navigator/", "Open ATT&CK Navigator")));
+      h("button.btn.ghost.sm", { type: "button", onclick: () => save(`fpcafe-honeypot-${days}d.json`, JSON.stringify(layer, null, 2), "application/json") }, "Download file")),
+    h("p.muted.small", `${ids.length} technique${ids.length === 1 ? "" : "s"} seen in the last ${RANGE[days] || days + " days"}: ${ids.join(", ")}. "Open in ATT&CK Navigator" loads it straight into MITRE's matrix; darker cells were hit more often. Or download the file and use "Open Existing Layer", then "Upload from local".`),
+    h("p.small", ext(`https://mitre-attack.github.io/attack-navigator/#layerURL=${encodeURIComponent(`${location.origin}/api/trap?view=layer&days=${days}`)}`, "Open in ATT&CK Navigator")));
 }
 
 // ---------- browser security reports ----------

@@ -412,11 +412,40 @@ export const statsResponse = async (env, ctx, url) => {
     if (opt.csv) return new Response(body, { status: 200, headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fpcafe-honeypot-${RANGES.includes(days) ? days : 30}d.csv"`, "Cache-Control": "no-store" } });
     return json(body, 200, { "Cache-Control": "public, max-age=30" });
   }
+  if (p.get("view") === "layer") {   // read by MITRE's ATT&CK Navigator straight from its own site, hence CORS for that origin only
+    const d = RANGES.includes(days) ? days : 7;
+    return json(navLayer(await trapStats(env.DB, Date.now(), d), d), 200, { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": NAVIGATOR_ORIGIN,
+      "Cross-Origin-Resource-Policy": "cross-origin", Vary: "Origin" });
+  }
   const zone = /^[a-z0-9-]{1,40}\.[a-z]{2,12}$/.test(env.DECOY_ZONE || "") ? env.DECOY_ZONE : "albux.dev";
   const job = refreshCt(env.DB, zone).catch((e) => console.log("ct check failed", String(e?.message).slice(0, 100)));
   if (ctx?.waitUntil) ctx.waitUntil(job);
   return json(await trapStats(env.DB, Date.now(), days), 200, { "Cache-Control": "public, max-age=60" });
 };
+
+// ---------- MITRE ATT&CK Navigator layer ----------
+export const NAVIGATOR_ORIGIN = "https://mitre-attack.github.io";
+const RANGE_TEXT = { 1: "24 hours", 7: "7 days", 30: "30 days" };
+/** Stats -> an ATT&CK Navigator layer (format 4.5): one entry per technique seen, scored by hits. */
+export function navLayer(stats, days = 7) {
+  const by = new Map();
+  for (const k of stats?.kinds || []) {
+    const [id, name] = ATTACK[k.kind] || ATTACK.other;
+    if (!/^T\d{4}(\.\d{3})?$/.test(id)) continue;
+    const e = by.get(id) || { n: 0, what: new Set() }; e.n += Number(k.n) || 0; e.what.add(name); by.set(id, e);
+  }
+  const techniques = [], parents = new Set();
+  for (const [id, e] of by) {
+    techniques.push({ techniqueID: id, score: e.n, comment: `${e.n} hit${e.n === 1 ? "" : "s"}: ${[...e.what].join(", ")}`, enabled: true, showSubtechniques: false });
+    const parent = id.split(".")[0];
+    if (id.includes(".") && !by.has(parent) && !parents.has(parent)) { parents.add(parent); techniques.push({ techniqueID: parent, showSubtechniques: true, enabled: true }); }
+  }
+  const max = Math.max(1, ...[...by.values()].map((e) => e.n));
+  return { name: `FP Café honeypot, last ${RANGE_TEXT[days] || days + " days"}`, versions: { layer: "4.5", navigator: "5.1.0" }, domain: "enterprise-attack",
+    description: `Techniques seen by the FP Café honeypot (https://fpcafe.albux.dev/#trap). Generated ${new Date().toISOString().slice(0, 16)}Z. Counts are hits; no IP addresses are kept.`,
+    sorting: 3, hideDisabled: false, techniques, gradient: { colors: ["#fff3d6", "#f5b841", "#e5484d"], minValue: 0, maxValue: max },
+    legendItems: [], metadata: [{ name: "source", value: "https://fpcafe.albux.dev/#trap" }], showTacticRowBackground: false, selectTechniquesAcrossTactics: true };
+}
 
 // ---------- Sigma rules written from what the traps caught ----------
 const SIGMA_PATHS = {

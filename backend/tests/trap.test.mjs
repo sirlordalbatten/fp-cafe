@@ -216,3 +216,20 @@ test("CSP reports keep only the rule and the blocked source, and drop extension 
   assert.equal(seen.length, n, "oversized or wrong-type reports are not stored");
   assert.ok(!JSON.stringify(seen).includes("203.0.113.50"));
 });
+
+import { navLayer, statsResponse } from "../trap.mjs";
+test("ATT&CK Navigator layer: one entry per technique, parents once, CORS only for MITRE's Navigator", async () => {
+  const layer = navLayer({ kinds: [{ kind: "scan", n: 5 }, { kind: "depth2", n: 2 }, { kind: "vuln", n: 1 }, { kind: "tripwire", n: 3 }] }, 7);
+  const ids = layer.techniques.map((t) => t.techniqueID);
+  assert.equal(new Set(ids).size, ids.length, "no duplicates");
+  assert.ok(ids.includes("T1595.003") && ids.includes("T1595"));
+  assert.ok(!ids.some((x) => !/^T\d{4}/.test(x)), "non-ATT&CK labels such as the AI tripwire are left out");
+  assert.equal(layer.techniques.find((t) => t.techniqueID === "T1595.003").score, 7);
+  assert.match(layer.techniques.find((t) => t.techniqueID === "T1595.002").comment, /^1 hit:/);
+  const db = fakeDb();
+  const res = await statsResponse({ TRAP_SECRET: SECRET, DB: db }, {}, "https://fpcafe.albux.dev/api/trap?view=layer&days=30");
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), "https://mitre-attack.github.io");
+  assert.equal((await res.json()).domain, "enterprise-attack");
+  const normal = await statsResponse({ TRAP_SECRET: SECRET, DB: db }, {}, "https://fpcafe.albux.dev/api/trap?days=7");
+  assert.equal(normal.headers.get("Access-Control-Allow-Origin"), null, "the normal stats stay same-origin");
+});
