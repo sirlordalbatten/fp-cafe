@@ -320,9 +320,10 @@ export async function handleEmail(message, env, waitUntil, now = Date.now()) {
 }
 
 // ---------- stats for the Honeypot tab ----------
-// How stale the shared stats may get before they're rebuilt. Hits keep arriving, so "a few minutes old" is
-// shown honestly on the page (generated time) and keeps database reads to a small, predictable amount.
-export const SNAP_TTL = { 1: 2 * 60e3, 7: 5 * 60e3, 30: 15 * 60e3, month: 30 * 60e3 };
+// All three ranges (today, 7 and 30 days) are built together from one read of the last 30 days of daily
+// roll-ups, so every number on the page comes from the same moment and always agrees (today <= 7 days <= 30
+// days). The shared result is rebuilt at most every few minutes; the page shows when it was generated.
+export const SNAP_TTL = 6 * 60e3;
 const cache = new Map();   // per server process: key -> { at, body }
 export const RANGES = [1, 7, 30];
 const quiet = (fn) => Promise.resolve().then(fn).catch((e) => { console.log("trap db", String(e?.message).slice(0, 100)); return null; });   // a cache miss, not an outage
@@ -336,87 +337,101 @@ async function snapshot(db, k, ttl, now, build) {
     .bind(k, now, JSON.stringify(body)).run());
   return body;
 }
-// The last 30 days, shared by every range (findings, Sigma rules, since-launch totals).
-async function monthPart(db, now) {
-  const d30 = dayKey(now - 29 * 864e5);
-  const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
-  const [mKinds, mTot, mNetN, mCcN, mTools, mPaths, mEvents, mNets, months, mails, mailEv] = await Promise.all([
-    all("SELECT kind, SUM(n) AS n FROM trap_dk WHERE day >= ?1 GROUP BY kind", d30),
-    all("SELECT SUM(n) AS n FROM trap_dk WHERE day >= ?1", d30),
-    all("SELECT COUNT(DISTINCT asn) AS n FROM trap_da WHERE day >= ?1", d30),
-    all("SELECT COUNT(DISTINCT cc) AS n FROM trap_dc WHERE day >= ?1", d30),
-    all("SELECT tool, SUM(n) AS n FROM trap_dt WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 3", d30),
-    all("SELECT path, SUM(n) AS n FROM trap_dp WHERE day >= ?1 GROUP BY path ORDER BY n DESC LIMIT 3", d30),
-    all("SELECT kind, detail, lag, same FROM trap_events WHERE ts >= ?1 AND kind IN ('canary', 'tripwire', 'payload', 'login')", now - 30 * 864e5),
-    all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_da h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 400", d30),
-    all("SELECT month, kind, n FROM trap_months ORDER BY month DESC LIMIT 400"),
-    all("SELECT path, SUM(n) AS n, MIN(day) AS first FROM trap_dp WHERE kind = 'email' GROUP BY path"),
-    all("SELECT ts, detail FROM trap_events WHERE kind = 'email' ORDER BY id DESC LIMIT 30"),
-  ]);
-  return { mKinds, mTot: { n: mTot[0]?.n || 0, nets: mNetN[0]?.n || 0, ccs: mCcN[0]?.n || 0 }, mTools, mPaths, mEvents, mNets, months, mails, mailEv };
+// Sum per-day rows into the ranges: rows are [day, ...key fields, n]. Returns { 1: Map, 7: Map, 30: Map } keyed by the joined key.
+function byRange(rows, keyOf, starts) {
+  const out = { 1: new Map(), 7: new Map(), 30: new Map() };
+  for (const r of rows) {
+    const k = keyOf(r);
+    for (const d of RANGES) if (r.day >= starts[d]) { const m = out[d]; const e = m.get(k); if (e) e.n += r.n; else m.set(k, { ...r, n: r.n }); }
+  }
+  return out;
 }
-// The chosen range (24 hours, 7 or 30 days).
-async function rangePart(db, now, days) {
-  const d7 = dayKey(now - (days - 1) * 864e5), d1 = dayKey(now);   // d7 is the chosen range's first day
+const top = (m, limit) => [...m.values()].sort((a, b) => b.n - a.n).slice(0, limit);
+async function buildAll(db, now) {
+  const starts = { 1: dayKey(now), 7: dayKey(now - 6 * 864e5), 30: dayKey(now - 29 * 864e5) };
   const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
-  const [tot, netN, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, csp] = await Promise.all([
-    all("SELECT SUM(n) AS n FROM trap_dk WHERE day >= ?1", d7),
-    all("SELECT COUNT(DISTINCT asn) AS n FROM trap_da WHERE day >= ?1", d7),
-    all("SELECT SUM(n) AS n FROM trap_dk WHERE day = ?1", d1),
-    all("SELECT kind, SUM(n) AS n FROM trap_dk WHERE day >= ?1 GROUP BY kind ORDER BY n DESC", d7),
-    all("SELECT path, kind, SUM(n) AS n FROM trap_dp WHERE day >= ?1 GROUP BY path, kind ORDER BY n DESC LIMIT 60", d7),
-    all("SELECT tool, SUM(n) AS n FROM trap_dt WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 40", d7),
-    all("SELECT cc, SUM(n) AS n FROM trap_dc WHERE day >= ?1 GROUP BY cc ORDER BY n DESC LIMIT 80", d7),
-    all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_da h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 80", d7),
+  const d30 = starts[30];
+  const [dk, dt, dc, da, dp, seen1, seen7, seen30, csp, asnNames, hours, events, first, decoys, ct, mEvents, months, mailEv] = await Promise.all([
+    all("SELECT day, kind, n FROM trap_dk WHERE day >= ?1", d30),
+    all("SELECT day, tool, n FROM trap_dt WHERE day >= ?1", d30),
+    all("SELECT day, cc, n FROM trap_dc WHERE day >= ?1", d30),
+    all("SELECT day, asn, n FROM trap_da WHERE day >= ?1", d30),
+    all("SELECT day, path, kind, n FROM trap_dp WHERE day >= ?1", d30),
+    all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", starts[1]),
+    all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", starts[7]),
+    all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", d30),
+    all("SELECT day, directive, blocked, n FROM trap_csp WHERE day >= ?1", d30),
+    all("SELECT asn, name FROM trap_asn WHERE asn IN (SELECT DISTINCT asn FROM trap_da WHERE day >= ?1)", d30),
     all("SELECT hr, n FROM trap_hours WHERE hr >= ?1 ORDER BY hr", Math.floor(now / HOUR) - 47),
-    all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", d7),
     all("SELECT e.ts, e.kind, e.detail, e.tool, e.cc, e.asn, COALESCE(a.name, '') AS name, e.lag, e.same FROM trap_events e LEFT JOIN trap_asn a ON a.asn = e.asn ORDER BY e.id DESC LIMIT 60"),
     all("SELECT MIN(day) AS first FROM trap_dk"),
     all("SELECT host, first, last, n, tool, cc, asn FROM trap_decoys"),
     all("SELECT host, issued FROM trap_ct"),
-    all("SELECT directive, blocked, SUM(n) AS n FROM trap_csp WHERE day >= ?1 GROUP BY directive, blocked ORDER BY n DESC LIMIT 20", d7),
+    all("SELECT kind, detail, lag, same FROM trap_events WHERE ts >= ?1 AND kind IN ('canary', 'tripwire', 'payload', 'login')", now - 30 * 864e5),
+    all("SELECT month, kind, n FROM trap_months ORDER BY month DESC LIMIT 400"),
+    all("SELECT ts, detail FROM trap_events WHERE kind = 'email' ORDER BY id DESC LIMIT 30"),
   ]);
-  return { tot: { n: tot[0]?.n || 0, nets: netN[0]?.n || 0 }, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, csp };
+  const names = new Map(asnNames.map((a) => [a.asn, a.name]));
+  const K = byRange(dk, (r) => r.kind, starts), T = byRange(dt, (r) => r.tool, starts), C = byRange(dc, (r) => r.cc, starts);
+  const A = byRange(da, (r) => r.asn, starts), P = byRange(dp, (r) => r.path + "\u0000" + r.kind, starts), X = byRange(csp, (r) => r.directive + "\u0000" + r.blocked, starts);
+  const seen = { 1: seen1, 7: seen7, 30: seen30 };
+  const ranges = {};
+  for (const d of RANGES) {
+    const total = [...K[d].values()].reduce((a, x) => a + x.n, 0);
+    ranges[d] = {
+      total, nets: A[d].size, ccs: C[d].size,
+      kinds: top(K[d], 50).map((x) => ({ kind: x.kind, n: x.n })),
+      paths: top(P[d], 60).map((x) => ({ path: x.path, kind: x.kind, n: x.n })),
+      tools: top(T[d], 40).map((x) => [x.tool, x.n]), countries: top(C[d], 80).map((x) => [x.cc, x.n]),
+      networks: top(new Map([...A[d]].filter(([asn]) => asn > 0)), d === 30 ? 400 : 80).map((x) => ({ asn: x.asn, name: names.get(x.asn) || "", n: x.n })),
+      funnel: [1, 2, 3].map((x) => seen[d].find((y) => y.depth === x)?.n || 0),
+      csp: top(X[d], 20).map((x) => [x.directive, x.blocked, x.n]),
+    };
+  }
+  const mails = new Map();
+  for (const r of dp) if (r.kind === "email") { const e = mails.get(r.path) || { n: 0, first: r.day }; e.n += r.n; if (r.day < e.first) e.first = r.day; mails.set(r.path, e); }
+  return { at: now, today: ranges[1].total, ranges, hours, events, first: first[0]?.first || null, decoys, ct, mEvents, months, mailEv,
+    mails: [...mails].map(([path, e]) => ({ path, n: e.n, first: e.first })) };
 }
 export async function trapStats(db, now = Date.now(), days = 7) {
   if (!RANGES.includes(days)) days = 7;
   const mem = cache.get("stats" + days); if (mem && now - mem.at < 60e3) return mem.body;
-  let r, m;
+  let s;
   try {
     await ensureSchema(db).catch(() => {});   // new tables appear on older deployments too
-    [r, m] = await Promise.all([snapshot(db, "r" + days, SNAP_TTL[days], now, () => rangePart(db, now, days)), snapshot(db, "month", SNAP_TTL.month, now, () => monthPart(db, now))]);
+    s = await snapshot(db, "all", SNAP_TTL, now, () => buildAll(db, now));
   } catch (e) {
     if (/no such table/i.test(String(e?.message))) return { on: true, empty: true, generated: new Date(now).toISOString() };
     throw e;
   }
-  const { tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, csp } = r;
-  const { mKinds, mTot, mTools, mPaths, mEvents, mNets, months, mails, mailEv } = m;
-  const issued = Object.fromEntries(ct.map((x) => [x.host, x.issued]));
+  const r = s.ranges[days], m = s.ranges[30];
+  const issued = Object.fromEntries(s.ct.map((x) => [x.host, x.issued]));
+  const last24 = s.hours.filter((x) => x.hr >= Math.floor(s.at / HOUR) - 23).reduce((a, x) => a + x.n, 0);
   const body = {
-    on: true, generated: new Date(now).toISOString(), first: first[0]?.first || null, days,
-    week: tot.n, today: today[0]?.n || 0, netCount: tot.nets,
-    kinds: kinds.map((k) => ({ kind: k.kind, n: k.n, attack: ATTACK[k.kind] || ATTACK.other })),
-    paths: paths.map((p) => ({ path: p.path, n: p.n, attack: ATTACK[p.kind] || ATTACK.other })),
-    tools: tools.map((t) => [t.tool, t.n]), countries: ccs.map((c) => [c.cc, c.n]),
-    networks: nets.map((x) => ({ asn: x.asn, name: x.name, n: x.n })),
-    hours: hours.map((h) => [h.hr * HOUR, h.n]),
-    funnel: [1, 2, 3].map((d) => depth.find((x) => x.depth === d)?.n || 0),
-    events: events.map((e) => ({ t: new Date(e.ts).toISOString(), kind: e.kind, detail: e.detail, tool: e.tool, cc: e.cc, asn: e.asn, name: e.name, lag: e.lag, same: e.same })),
-    decoys: Object.keys(DECOYS).map((host) => { const d = decoys.find((x) => x.host === host); const cert = issued[host] || null;
+    on: true, generated: new Date(s.at).toISOString(), first: s.first, days,
+    week: r.total, today: s.today, last24, netCount: r.nets,
+    kinds: r.kinds.map((k) => ({ kind: k.kind, n: k.n, attack: ATTACK[k.kind] || ATTACK.other })),
+    paths: r.paths.map((x) => ({ path: x.path, n: x.n, attack: ATTACK[x.kind] || ATTACK.other })),
+    tools: r.tools, countries: r.countries,
+    networks: r.networks.slice(0, 80),
+    hours: s.hours.map((h) => [h.hr * HOUR, h.n]),
+    funnel: r.funnel,
+    events: s.events.map((e) => ({ t: new Date(e.ts).toISOString(), kind: e.kind, detail: e.detail, tool: e.tool, cc: e.cc, asn: e.asn, name: e.name, lag: e.lag, same: e.same })),
+    decoys: Object.keys(DECOYS).map((host) => { const d = s.decoys.find((x) => x.host === host); const cert = issued[host] || null;
       return { host, title: DECOYS[host].title, cert: cert ? new Date(cert).toISOString() : null, first: d ? new Date(d.first).toISOString() : null, n: d?.n || 0,
         tool: d?.tool || "", cc: d?.cc || "", lagMin: d && cert ? Math.max(0, Math.round((d.first - cert) / 60e3)) : null }; }),
-    month: { total: mTot.n, nets: mTot.nets, countries: mTot.ccs, kinds: mKinds.map((k) => [k.kind, k.n]),
-      tools: mTools.map((t) => [t.tool, t.n]), paths: mPaths.map((x) => [x.path, x.n]),
-      replays: mEvents.filter((e) => e.kind === "canary").map((e) => [e.detail, e.lag, e.same]), tripwires: mEvents.filter((e) => e.kind === "tripwire").length,
-      logins: mEvents.filter((e) => e.kind === "login").length, payloads: [...new Set(mEvents.filter((e) => e.kind === "payload").map((e) => e.detail))] },
-    asns: mNets.map((x) => [x.asn, x.n, x.name]),
-    months: months.map((x) => [x.month, x.kind, x.n]),
-    email: Object.entries(EMAIL_TRAPS).map(([local, where]) => { const x = mails.find((y) => y.path === `${local}@`);
+    month: { total: m.total, nets: m.nets, countries: m.ccs, kinds: m.kinds.map((k) => [k.kind, k.n]),
+      tools: m.tools.slice(0, 3), paths: (() => { const by = new Map(); for (const x of m.paths) by.set(x.path, (by.get(x.path) || 0) + x.n); return [...by].sort((a, b) => b[1] - a[1]).slice(0, 3); })(),
+      replays: s.mEvents.filter((e) => e.kind === "canary").map((e) => [e.detail, e.lag, e.same]), tripwires: s.mEvents.filter((e) => e.kind === "tripwire").length,
+      logins: s.mEvents.filter((e) => e.kind === "login").length, payloads: [...new Set(s.mEvents.filter((e) => e.kind === "payload").map((e) => e.detail))] },
+    asns: m.networks.map((x) => [x.asn, x.n, x.name]),
+    months: s.months.map((x) => [x.month, x.kind, x.n]),
+    email: Object.entries(EMAIL_TRAPS).map(([local, where]) => { const x = s.mails.find((y) => y.path === `${local}@`);
       return { addr: `${local}@`, where, n: x?.n || 0, first: x?.first || null }; }),
-    emailEvents: mailEv.map((e) => ({ t: new Date(e.ts).toISOString(), detail: e.detail })),
-    csp: (csp || []).map((c) => [c.directive, c.blocked, c.n]),
+    emailEvents: s.mailEv.map((e) => ({ t: new Date(e.ts).toISOString(), detail: e.detail })),
+    csp: r.csp,
   };
-  body.sigma = await sigmaRules(body, mEvents, now);
+  body.sigma = await sigmaRules(body, s.mEvents, s.at);
   cache.set("stats" + days, { at: now, body });
   return body;
 }
@@ -504,7 +519,7 @@ export const statsResponse = async (env, ctx, url) => {
 
 // ---------- MITRE ATT&CK Navigator layer ----------
 export const NAVIGATOR_ORIGIN = "https://mitre-attack.github.io";
-const RANGE_TEXT = { 1: "24 hours", 7: "7 days", 30: "30 days" };
+const RANGE_TEXT = { 1: "today (UTC)", 7: "the last 7 days", 30: "the last 30 days" };
 /** Stats -> an ATT&CK Navigator layer (format 4.5): one entry per technique seen, scored by hits. */
 export function navLayer(stats, days = 7) {
   const by = new Map();
@@ -520,7 +535,7 @@ export function navLayer(stats, days = 7) {
     if (id.includes(".") && !by.has(parent) && !parents.has(parent)) { parents.add(parent); techniques.push({ techniqueID: parent, showSubtechniques: true, enabled: true }); }
   }
   const max = Math.max(1, ...[...by.values()].map((e) => e.n));
-  return { name: `FP Café honeypot, last ${RANGE_TEXT[days] || days + " days"}`, versions: { layer: "4.5", navigator: "5.1.0" }, domain: "enterprise-attack",
+  return { name: `FP Café honeypot, ${RANGE_TEXT[days] || "the last " + days + " days"}`, versions: { layer: "4.5", navigator: "5.1.0" }, domain: "enterprise-attack",
     description: `Techniques seen by the FP Café honeypot (https://fpcafe.albux.dev/#trap). Generated ${new Date().toISOString().slice(0, 16)}Z. Counts are hits; no IP addresses are kept.`,
     sorting: 3, hideDisabled: false, techniques, gradient: { colors: ["#fff3d6", "#f5b841", "#e5484d"], minValue: 0, maxValue: max },
     legendItems: [], metadata: [{ name: "source", value: "https://fpcafe.albux.dev/#trap" }], showTacticRowBackground: false, selectTechniquesAcrossTactics: true };

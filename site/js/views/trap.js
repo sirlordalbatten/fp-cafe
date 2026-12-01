@@ -6,14 +6,15 @@ import { live } from "../live.js";
 const SRC = "https://github.com/sirlordalbatten/fp-cafe/blob/main/backend/trap.mjs";
 const KIND = { secret: "Secret files", scan: "Wordlist scans", vuln: "Vulnerability scans", depth2: "Followed the trail", depth3: "Tried the keys",
   tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key attempts", decoy: "Decoy hosts", login: "Sign-in attempts", email: "Email traps", other: "Other probes" };
-const RANGE = { 1: "24 hours", 7: "7 days", 30: "30 days" };
+const RANGE = { 1: "today", 7: "7 days", 30: "30 days" };   // "today" is the UTC day, the same day the counters use
+const SPAN = (d) => (d === 1 ? "today (UTC)" : `the last ${RANGE[d] || d + " days"}`);
 let data = null, timer = 0, days = 7;
 const log = { open: false, page: 0, kind: "", cc: "", q: "", rows: [], more: false, busy: false };
 const cc = (c) => { try { return c === "??" ? "Unknown" : new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
 
 export async function mount(sec) {
   html(sec, `<div class="vh"><h1>The back door</h1><p>A live honeypot on this domain. Decoy secret files hand out fake keys that only work as tripwires, a trail leads into a fake internal API, and a line written only for AI agents waits in the page source. Everything below is real traffic. Nothing behind these doors is real, so nothing can be broken into.</p></div>
-  <div class="tr-range"><div class="seg" id="trRange" role="group" aria-label="Time range"><button data-d="1" aria-pressed="false">24 hours</button><button data-d="7" class="on" aria-pressed="true">7 days</button><button data-d="30" aria-pressed="false">30 days</button></div>
+  <div class="tr-range"><div class="seg" id="trRange" role="group" aria-label="Time range"><button data-d="1" aria-pressed="false">Today</button><button data-d="7" class="on" aria-pressed="true">7 days</button><button data-d="30" aria-pressed="false">30 days</button></div>
     <p class="muted small" id="trStamp"></p></div>
   <div id="trBody"></div>
   <details class="panel tr-log" id="trLog"><summary><h3>Full activity log</h3><span class="muted small">every trap, tool, network and country, day by day</span></summary>
@@ -104,7 +105,7 @@ function render() {
   const replays = events.filter((e) => e.kind === "canary"); const agents = events.filter((e) => e.kind === "tripwire");
   const net = (e) => (e.name ? `${e.name} (AS${e.asn})` : e.asn ? `AS${e.asn}` : "unknown network");
   put(box,
-    h("div.tr-nums", [[fmtNum(num(d.today, 0, 0)), "probes today"], [fmtNum(week), `probes in ${rl}`], [fmtNum(num(d.netCount, 0, 0)), "networks"], [fmtNum(num(arr(d.kinds).find((k) => k.kind === "canary")?.n, 0, 0)), "stolen-key attempts"]]
+    h("div.tr-nums", [[fmtNum(num(d.today, 0, 0)), "probes today (UTC)"], num(d.days, 7, 1, 30) === 1 ? [fmtNum(num(d.last24, 0, 0)), "probes in the last 24 hours"] : [fmtNum(week), `probes in ${rl}`], [fmtNum(num(d.netCount, 0, 0)), "networks"], [fmtNum(num(arr(d.kinds).find((k) => k.kind === "canary")?.n, 0, 0)), "stolen-key attempts"]]
       .map(([n, l]) => h("div", h("b", n), h("span", l)))),
     h("div.tr-grid",
       h("section.panel", h("div.ph", h("h3", "How deep they got"), h("span.muted.small", `distinct visitors, ${rl}`)),
@@ -210,7 +211,7 @@ function navLayer(d) {
     const parent = id.split(".")[0];   // expand the parent once, so its sub-technique is visible in the matrix
     if (id.includes(".") && !by.has(parent) && !parents.has(parent)) { parents.add(parent); techniques.push({ techniqueID: parent, showSubtechniques: true, enabled: true }); }
   }
-  return { name: `FP Café honeypot, last ${RANGE[days] || days + " days"}`, versions: { layer: "4.5", navigator: "5.1.0" }, domain: "enterprise-attack",
+  return { name: `FP Café honeypot, ${SPAN(days)}`, versions: { layer: "4.5", navigator: "5.1.0" }, domain: "enterprise-attack",
     description: `Techniques seen by the FP Café honeypot (https://fpcafe.albux.dev/#trap). Generated ${new Date().toISOString().slice(0, 16)}Z. Counts are hits; no IP addresses are kept.`,
     sorting: 3, hideDisabled: false, techniques, gradient: { colors: ["#fff3d6", "#f5b841", "#e5484d"], minValue: 0, maxValue: max },
     legendItems: [], metadata: [{ name: "source", value: "https://fpcafe.albux.dev/#trap" }], showTacticRowBackground: false, selectTechniquesAcrossTactics: true };
@@ -220,7 +221,7 @@ function navigator(d) {
   const ids = layer.techniques.filter((t) => t.score).map((t) => t.techniqueID);
   return h("section.panel", { id: "trNav" }, h("div.ph", h("h3", "See it on the ATT&CK matrix"),
       h("button.btn.ghost.sm", { type: "button", onclick: () => save(`fpcafe-honeypot-${days}d.json`, JSON.stringify(layer, null, 2), "application/json") }, "Download file")),
-    h("p.muted.small", `${ids.length} technique${ids.length === 1 ? "" : "s"} seen in the last ${RANGE[days] || days + " days"}: ${ids.join(", ")}. "Open in ATT&CK Navigator" loads it straight into MITRE's matrix; darker cells were hit more often. Or download the file and use "Open Existing Layer", then "Upload from local".`),
+    h("p.muted.small", `${ids.length} technique${ids.length === 1 ? "" : "s"} seen ${SPAN(days)}: ${ids.join(", ")}. "Open in ATT&CK Navigator" loads it straight into MITRE's matrix; darker cells were hit more often. Or download the file and use "Open Existing Layer", then "Upload from local".`),
     h("p.small", ext(`https://mitre-attack.github.io/attack-navigator/#layerURL=${encodeURIComponent(`${location.origin}/api/trap?view=layer&days=${days}`)}`, "Open in ATT&CK Navigator")));
 }
 

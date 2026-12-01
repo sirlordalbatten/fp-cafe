@@ -51,6 +51,12 @@ test("roll-ups match the raw hits, old data is back-filled, and snapshots are sh
     assert.equal(s.netCount, r.nets, `networks for ${days}d`);
     assert.deepEqual(Object.fromEntries(s.kinds.map((k) => [k.kind, k.n])), r.kinds, `kinds for ${days}d`);
   }
+  // Every range comes from the same moment, so they always agree.
+  const [a, b, c] = [await trapStats(db, NOW, 1), await trapStats(db, NOW, 7), await trapStats(db, NOW, 30)];
+  assert.equal(a.today, b.today); assert.equal(b.today, c.today);
+  assert.equal(a.generated, c.generated);
+  assert.ok(a.week <= b.week && b.week <= c.week);
+  assert.equal(a.week, a.today, "the 1-day range is today");
   // Stats never scan trap_hits; only the one-time back-fill reads it.
   const statsReads = db.log.filter((q) => /FROM trap_hits/.test(q) && !/^INSERT/.test(q));
   assert.equal(statsReads.length, 0, "stats read the roll-ups, not trap_hits");
@@ -63,6 +69,6 @@ test("roll-ups match the raw hits, old data is back-filled, and snapshots are sh
   assert.ok(db.log.some((q) => /FROM trap_snap/.test(q)));
   // After the TTL it rebuilds.
   db.log.length = 0;
-  await fresh(db, NOW + SNAP_TTL[7] + 61e3, 7);
+  await fresh(db, NOW + SNAP_TTL + 61e3, 7);
   assert.ok(db.log.some((q) => /FROM trap_dk/.test(q)));
 });
