@@ -194,10 +194,36 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS trap_months (month TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (month, kind))",
   "CREATE TABLE IF NOT EXISTS trap_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, tool TEXT NOT NULL, cc TEXT NOT NULL, asn INTEGER NOT NULL, lag INTEGER, same INTEGER)",
   "CREATE TABLE IF NOT EXISTS trap_csp (day TEXT NOT NULL, directive TEXT NOT NULL, blocked TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, directive, blocked))",
+  // Daily roll-ups, kept up to date as hits arrive, so the stats read a few hundred small rows instead of
+  // scanning every row of trap_hits (which only the activity log needs).
+  "CREATE TABLE IF NOT EXISTS trap_dk (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind))",
+  "CREATE TABLE IF NOT EXISTS trap_dt (day TEXT NOT NULL, tool TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, tool))",
+  "CREATE TABLE IF NOT EXISTS trap_dc (day TEXT NOT NULL, cc TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, cc))",
+  "CREATE TABLE IF NOT EXISTS trap_da (day TEXT NOT NULL, asn INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, asn))",
+  "CREATE TABLE IF NOT EXISTS trap_dp (day TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, path, kind))",
+  // Finished stats, shared by every server and visitor until they're a few minutes old.
+  "CREATE TABLE IF NOT EXISTS trap_snap (k TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS trap_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)",
+];
+// One-time fill of the roll-ups from trap_hits (the source of truth), for deployments that already have data.
+// "SET n = excluded.n" makes it safe to run alongside new hits: the totals come straight from trap_hits.
+const ROLLUP_FILL = [
+  "INSERT INTO trap_dk (day, kind, n) SELECT day, kind, SUM(n) FROM trap_hits WHERE 1 GROUP BY day, kind ON CONFLICT(day, kind) DO UPDATE SET n = excluded.n",
+  "INSERT INTO trap_dt (day, tool, n) SELECT day, tool, SUM(n) FROM trap_hits WHERE 1 GROUP BY day, tool ON CONFLICT(day, tool) DO UPDATE SET n = excluded.n",
+  "INSERT INTO trap_dc (day, cc, n) SELECT day, cc, SUM(n) FROM trap_hits WHERE 1 GROUP BY day, cc ON CONFLICT(day, cc) DO UPDATE SET n = excluded.n",
+  "INSERT INTO trap_da (day, asn, n) SELECT day, asn, SUM(n) FROM trap_hits WHERE 1 GROUP BY day, asn ON CONFLICT(day, asn) DO UPDATE SET n = excluded.n",
+  "INSERT INTO trap_dp (day, path, kind, n) SELECT day, path, kind, SUM(n) FROM trap_hits WHERE 1 GROUP BY day, path, kind ON CONFLICT(day, path, kind) DO UPDATE SET n = excluded.n",
+  "INSERT INTO trap_meta (k, v) VALUES ('rollup', 1) ON CONFLICT(k) DO NOTHING",
 ];
 export const TRAP_SCHEMA = SCHEMA;
 let ready = false;
-async function ensureSchema(db) { if (ready) return; await db.batch(SCHEMA.map((q) => db.prepare(q))); ready = true; }
+async function ensureSchema(db) {
+  if (ready) return;
+  await db.batch(SCHEMA.map((q) => db.prepare(q)));
+  const done = await quiet(() => db.prepare("SELECT v FROM trap_meta WHERE k = 'rollup'").first());
+  if (!done) await db.batch(ROLLUP_FILL.map((q) => db.prepare(q)));   // one batch = one transaction
+  ready = true;
+}
 const LIM = { win: -1, writes: 0, per: new Map() };
 export function allowWrite(sid, now, max = 40, perSid = 25) {
   const w = Math.floor(now / 10e3);
@@ -215,6 +241,11 @@ export async function record(db, r) {
     db.prepare("INSERT INTO trap_hours (hr, n) VALUES (?1, 1) ON CONFLICT(hr) DO UPDATE SET n = n + 1").bind(Math.floor(r.now / HOUR)),
     db.prepare("INSERT INTO trap_months (month, kind, n) VALUES (?1, ?2, 1) ON CONFLICT(month, kind) DO UPDATE SET n = n + 1").bind(day.slice(0, 7), r.kind),   // kept for good: totals only
     db.prepare("INSERT OR IGNORE INTO trap_seen (day, depth, sid) VALUES (?1, ?2, ?3)").bind(day, r.depth, r.sid),
+    db.prepare("INSERT INTO trap_dk (day, kind, n) VALUES (?1, ?2, 1) ON CONFLICT(day, kind) DO UPDATE SET n = n + 1").bind(day, r.kind),
+    db.prepare("INSERT INTO trap_dt (day, tool, n) VALUES (?1, ?2, 1) ON CONFLICT(day, tool) DO UPDATE SET n = n + 1").bind(day, r.tool),
+    db.prepare("INSERT INTO trap_dc (day, cc, n) VALUES (?1, ?2, 1) ON CONFLICT(day, cc) DO UPDATE SET n = n + 1").bind(day, r.cc),
+    db.prepare("INSERT INTO trap_da (day, asn, n) VALUES (?1, ?2, 1) ON CONFLICT(day, asn) DO UPDATE SET n = n + 1").bind(day, r.asn),
+    db.prepare("INSERT INTO trap_dp (day, path, kind, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT(day, path, kind) DO UPDATE SET n = n + 1").bind(day, r.label, r.kind),
   ];
   if (r.decoy) st.push(db.prepare("INSERT INTO trap_decoys (host, first, last, n, tool, cc, asn) VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5) ON CONFLICT(host) DO UPDATE SET last = ?2, n = n + 1")
     .bind(r.decoy, r.now, r.tool, r.cc, r.asn));
@@ -224,14 +255,12 @@ export async function record(db, r) {
   if (Math.random() < 0.01) {
     const old = dayKey(r.now - 30 * 864e5);
     st.push(db.prepare("DELETE FROM trap_hits WHERE day < ?1").bind(old), db.prepare("DELETE FROM trap_seen WHERE day < ?1").bind(old),
+      ...["trap_dk", "trap_dt", "trap_dc", "trap_da", "trap_dp"].map((t) => db.prepare(`DELETE FROM ${t} WHERE day < ?1`).bind(old)),
       db.prepare("DELETE FROM trap_hours WHERE hr < ?1").bind(Math.floor((r.now - 30 * 864e5) / HOUR)),
       db.prepare("DELETE FROM trap_events WHERE id NOT IN (SELECT id FROM trap_events ORDER BY id DESC LIMIT 300)"));
   }
-  try { await db.batch(st); }
-  catch (e) {
-    if (ready || !/no such table/i.test(String(e?.message))) throw e;
-    await ensureSchema(db); await db.batch(st);
-  }
+  if (!ready) await ensureSchema(db);   // once per server process: creates new tables and fills the roll-ups
+  await db.batch(st);
 }
 
 // ---------- the handler ----------
@@ -291,50 +320,81 @@ export async function handleEmail(message, env, waitUntil, now = Date.now()) {
 }
 
 // ---------- stats for the Honeypot tab ----------
-const cache = new Map();   // days -> { at, body }
+// How stale the shared stats may get before they're rebuilt. Hits keep arriving, so "a few minutes old" is
+// shown honestly on the page (generated time) and keeps database reads to a small, predictable amount.
+export const SNAP_TTL = { 1: 2 * 60e3, 7: 5 * 60e3, 30: 15 * 60e3, month: 30 * 60e3 };
+const cache = new Map();   // per server process: key -> { at, body }
 export const RANGES = [1, 7, 30];
+const quiet = (fn) => Promise.resolve().then(fn).catch((e) => { console.log("trap db", String(e?.message).slice(0, 100)); return null; });   // a cache miss, not an outage
+async function snapshot(db, k, ttl, now, build) {
+  const mem = cache.get(k); if (mem && now - mem.at < Math.min(ttl, 60e3)) return mem.body;
+  const row = await quiet(() => db.prepare("SELECT at, body FROM trap_snap WHERE k = ?1").bind(k).first());
+  if (row && now - row.at < ttl) { try { const body = JSON.parse(row.body); cache.set(k, { at: now, body }); return body; } catch { /* rebuild */ } }
+  const body = await build();
+  cache.set(k, { at: now, body });
+  await quiet(() => db.prepare("INSERT INTO trap_snap (k, at, body) VALUES (?1, ?2, ?3) ON CONFLICT(k) DO UPDATE SET at = excluded.at, body = excluded.body")
+    .bind(k, now, JSON.stringify(body)).run());
+  return body;
+}
+// The last 30 days, shared by every range (findings, Sigma rules, since-launch totals).
+async function monthPart(db, now) {
+  const d30 = dayKey(now - 29 * 864e5);
+  const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
+  const [mKinds, mTot, mNetN, mCcN, mTools, mPaths, mEvents, mNets, months, mails, mailEv] = await Promise.all([
+    all("SELECT kind, SUM(n) AS n FROM trap_dk WHERE day >= ?1 GROUP BY kind", d30),
+    all("SELECT SUM(n) AS n FROM trap_dk WHERE day >= ?1", d30),
+    all("SELECT COUNT(DISTINCT asn) AS n FROM trap_da WHERE day >= ?1", d30),
+    all("SELECT COUNT(DISTINCT cc) AS n FROM trap_dc WHERE day >= ?1", d30),
+    all("SELECT tool, SUM(n) AS n FROM trap_dt WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 3", d30),
+    all("SELECT path, SUM(n) AS n FROM trap_dp WHERE day >= ?1 GROUP BY path ORDER BY n DESC LIMIT 3", d30),
+    all("SELECT kind, detail, lag, same FROM trap_events WHERE ts >= ?1 AND kind IN ('canary', 'tripwire', 'payload', 'login')", now - 30 * 864e5),
+    all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_da h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 400", d30),
+    all("SELECT month, kind, n FROM trap_months ORDER BY month DESC LIMIT 400"),
+    all("SELECT path, SUM(n) AS n, MIN(day) AS first FROM trap_dp WHERE kind = 'email' GROUP BY path"),
+    all("SELECT ts, detail FROM trap_events WHERE kind = 'email' ORDER BY id DESC LIMIT 30"),
+  ]);
+  return { mKinds, mTot: { n: mTot[0]?.n || 0, nets: mNetN[0]?.n || 0, ccs: mCcN[0]?.n || 0 }, mTools, mPaths, mEvents, mNets, months, mails, mailEv };
+}
+// The chosen range (24 hours, 7 or 30 days).
+async function rangePart(db, now, days) {
+  const d7 = dayKey(now - (days - 1) * 864e5), d1 = dayKey(now);   // d7 is the chosen range's first day
+  const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
+  const [tot, netN, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, csp] = await Promise.all([
+    all("SELECT SUM(n) AS n FROM trap_dk WHERE day >= ?1", d7),
+    all("SELECT COUNT(DISTINCT asn) AS n FROM trap_da WHERE day >= ?1", d7),
+    all("SELECT SUM(n) AS n FROM trap_dk WHERE day = ?1", d1),
+    all("SELECT kind, SUM(n) AS n FROM trap_dk WHERE day >= ?1 GROUP BY kind ORDER BY n DESC", d7),
+    all("SELECT path, kind, SUM(n) AS n FROM trap_dp WHERE day >= ?1 GROUP BY path, kind ORDER BY n DESC LIMIT 60", d7),
+    all("SELECT tool, SUM(n) AS n FROM trap_dt WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 40", d7),
+    all("SELECT cc, SUM(n) AS n FROM trap_dc WHERE day >= ?1 GROUP BY cc ORDER BY n DESC LIMIT 80", d7),
+    all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_da h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 80", d7),
+    all("SELECT hr, n FROM trap_hours WHERE hr >= ?1 ORDER BY hr", Math.floor(now / HOUR) - 47),
+    all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", d7),
+    all("SELECT e.ts, e.kind, e.detail, e.tool, e.cc, e.asn, COALESCE(a.name, '') AS name, e.lag, e.same FROM trap_events e LEFT JOIN trap_asn a ON a.asn = e.asn ORDER BY e.id DESC LIMIT 60"),
+    all("SELECT MIN(day) AS first FROM trap_dk"),
+    all("SELECT host, first, last, n, tool, cc, asn FROM trap_decoys"),
+    all("SELECT host, issued FROM trap_ct"),
+    all("SELECT directive, blocked, SUM(n) AS n FROM trap_csp WHERE day >= ?1 GROUP BY directive, blocked ORDER BY n DESC LIMIT 20", d7),
+  ]);
+  return { tot: { n: tot[0]?.n || 0, nets: netN[0]?.n || 0 }, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, csp };
+}
 export async function trapStats(db, now = Date.now(), days = 7) {
   if (!RANGES.includes(days)) days = 7;
-  const hit = cache.get(days); if (hit && now - hit.at < 60e3) return hit.body;
-  const d7 = dayKey(now - (days - 1) * 864e5), d1 = dayKey(now), d30 = dayKey(now - 29 * 864e5);   // d7 is the chosen range's first day
-  const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
-  let rows;
+  const mem = cache.get("stats" + days); if (mem && now - mem.at < 60e3) return mem.body;
+  let r, m;
   try {
     await ensureSchema(db).catch(() => {});   // new tables appear on older deployments too
-    rows = await Promise.all([
-      all("SELECT SUM(n) AS n, COUNT(DISTINCT asn) AS nets, MIN(day) AS since FROM trap_hits WHERE day >= ?1", d7),
-      all("SELECT SUM(n) AS n FROM trap_hits WHERE day = ?1", d1),
-      all("SELECT kind, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY kind ORDER BY n DESC", d7),
-      all("SELECT path, kind, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY path, kind ORDER BY n DESC LIMIT 60", d7),
-      all("SELECT tool, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 40", d7),
-      all("SELECT cc, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY cc ORDER BY n DESC LIMIT 80", d7),
-      all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_hits h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 80", d7),
-      all("SELECT hr, n FROM trap_hours WHERE hr >= ?1 ORDER BY hr", Math.floor(now / HOUR) - 47),
-      all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", d7),
-      all("SELECT e.ts, e.kind, e.detail, e.tool, e.cc, e.asn, COALESCE(a.name, '') AS name, e.lag, e.same FROM trap_events e LEFT JOIN trap_asn a ON a.asn = e.asn ORDER BY e.id DESC LIMIT 60"),
-      all("SELECT MIN(day) AS first FROM trap_hits"),
-      all("SELECT host, first, last, n, tool, cc, asn FROM trap_decoys"),
-      all("SELECT host, issued FROM trap_ct"),
-      all("SELECT kind, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY kind", d30),
-      all("SELECT SUM(n) AS n, COUNT(DISTINCT asn) AS nets, COUNT(DISTINCT cc) AS ccs FROM trap_hits WHERE day >= ?1", d30),
-      all("SELECT tool, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY tool ORDER BY n DESC LIMIT 3", d30),
-      all("SELECT path, SUM(n) AS n FROM trap_hits WHERE day >= ?1 GROUP BY path ORDER BY n DESC LIMIT 3", d30),
-      all("SELECT kind, detail, lag, same FROM trap_events WHERE ts >= ?1 AND kind IN ('canary', 'tripwire', 'payload', 'login')", now - 30 * 864e5),
-      all("SELECT h.asn, COALESCE(a.name, '') AS name, SUM(h.n) AS n FROM trap_hits h LEFT JOIN trap_asn a ON a.asn = h.asn WHERE h.day >= ?1 AND h.asn > 0 GROUP BY h.asn ORDER BY n DESC LIMIT 400", d30),
-      all("SELECT month, kind, n FROM trap_months ORDER BY month DESC LIMIT 400"),
-      all("SELECT path, SUM(n) AS n, MIN(day) AS first FROM trap_hits WHERE kind = 'email' GROUP BY path"),
-      all("SELECT ts, detail FROM trap_events WHERE kind = 'email' ORDER BY id DESC LIMIT 30"),
-      all("SELECT directive, blocked, SUM(n) AS n FROM trap_csp WHERE day >= ?1 GROUP BY directive, blocked ORDER BY n DESC LIMIT 20", d7),
-    ]);
+    [r, m] = await Promise.all([snapshot(db, "r" + days, SNAP_TTL[days], now, () => rangePart(db, now, days)), snapshot(db, "month", SNAP_TTL.month, now, () => monthPart(db, now))]);
   } catch (e) {
     if (/no such table/i.test(String(e?.message))) return { on: true, empty: true, generated: new Date(now).toISOString() };
     throw e;
   }
-  const [tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, mKinds, mTot, mTools, mPaths, mEvents, mNets, months, mails, mailEv, csp] = rows;
+  const { tot, today, kinds, paths, tools, ccs, nets, hours, depth, events, first, decoys, ct, csp } = r;
+  const { mKinds, mTot, mTools, mPaths, mEvents, mNets, months, mails, mailEv } = m;
   const issued = Object.fromEntries(ct.map((x) => [x.host, x.issued]));
   const body = {
     on: true, generated: new Date(now).toISOString(), first: first[0]?.first || null, days,
-    week: tot[0]?.n || 0, today: today[0]?.n || 0, netCount: tot[0]?.nets || 0,
+    week: tot.n, today: today[0]?.n || 0, netCount: tot.nets,
     kinds: kinds.map((k) => ({ kind: k.kind, n: k.n, attack: ATTACK[k.kind] || ATTACK.other })),
     paths: paths.map((p) => ({ path: p.path, n: p.n, attack: ATTACK[p.kind] || ATTACK.other })),
     tools: tools.map((t) => [t.tool, t.n]), countries: ccs.map((c) => [c.cc, c.n]),
@@ -345,19 +405,19 @@ export async function trapStats(db, now = Date.now(), days = 7) {
     decoys: Object.keys(DECOYS).map((host) => { const d = decoys.find((x) => x.host === host); const cert = issued[host] || null;
       return { host, title: DECOYS[host].title, cert: cert ? new Date(cert).toISOString() : null, first: d ? new Date(d.first).toISOString() : null, n: d?.n || 0,
         tool: d?.tool || "", cc: d?.cc || "", lagMin: d && cert ? Math.max(0, Math.round((d.first - cert) / 60e3)) : null }; }),
-    month: { total: mTot[0]?.n || 0, nets: mTot[0]?.nets || 0, countries: mTot[0]?.ccs || 0, kinds: mKinds.map((k) => [k.kind, k.n]),
+    month: { total: mTot.n, nets: mTot.nets, countries: mTot.ccs, kinds: mKinds.map((k) => [k.kind, k.n]),
       tools: mTools.map((t) => [t.tool, t.n]), paths: mPaths.map((x) => [x.path, x.n]),
       replays: mEvents.filter((e) => e.kind === "canary").map((e) => [e.detail, e.lag, e.same]), tripwires: mEvents.filter((e) => e.kind === "tripwire").length,
       logins: mEvents.filter((e) => e.kind === "login").length, payloads: [...new Set(mEvents.filter((e) => e.kind === "payload").map((e) => e.detail))] },
     asns: mNets.map((x) => [x.asn, x.n, x.name]),
-    months: months.map((m) => [m.month, m.kind, m.n]),
-    email: Object.entries(EMAIL_TRAPS).map(([local, where]) => { const m = mails.find((x) => x.path === `${local}@`);
-      return { addr: `${local}@`, where, n: m?.n || 0, first: m?.first || null }; }),
+    months: months.map((x) => [x.month, x.kind, x.n]),
+    email: Object.entries(EMAIL_TRAPS).map(([local, where]) => { const x = mails.find((y) => y.path === `${local}@`);
+      return { addr: `${local}@`, where, n: x?.n || 0, first: x?.first || null }; }),
     emailEvents: mailEv.map((e) => ({ t: new Date(e.ts).toISOString(), detail: e.detail })),
     csp: (csp || []).map((c) => [c.directive, c.blocked, c.n]),
   };
   body.sigma = await sigmaRules(body, mEvents, now);
-  cache.set(days, { at: now, body });
+  cache.set("stats" + days, { at: now, body });
   return body;
 }
 let ctChecked = 0;
@@ -382,7 +442,7 @@ export async function refreshCt(db, zone, now = Date.now(), fx = fetch) {
     after = String(list[list.length - 1]?.id || ""); if (!after || list.length < 100) break;
   }
   const st = Object.entries(found).filter(([d]) => !have.has(d)).map(([d, t]) => db.prepare("INSERT OR IGNORE INTO trap_ct (host, issued) VALUES (?1, ?2)").bind(d, t));
-  if (st.length) { await db.batch(st); cache.clear(); }
+  if (st.length) { await db.batch(st); cache.clear(); await quiet(() => db.prepare("DELETE FROM trap_snap").run()); }
 }
 // ---------- full activity log (aggregated rows, paged; still no IPs) ----------
 const LOG_PAGE = 50;
@@ -402,25 +462,44 @@ export async function trapLog(db, { days = 30, page = 0, kind = "", cc = "", q =
   if (!csv) return { days, page, more: rows.length > LOG_PAGE, rows: out };
   return ["day,kind,attack,trap,tool,country,asn,network,hits", ...out.map((r) => [r.day, r.kind, r.attack, r.path, r.tool, r.cc, r.asn, r.name, r.n].map(csvCell).join(","))].join("\r\n") + "\r\n";
 }
+// Responses are also kept in Cloudflare's edge cache, keyed by the cleaned-up query, so repeat visits (and
+// bots adding junk parameters to dodge the cache) don't reach the database at all.
+async function edgeCache(key, ctx, make) {
+  const c = globalThis.caches?.default;
+  if (c) { const hit = await c.match(key).catch(() => null); if (hit) return hit; }
+  const res = await make();
+  if (c && res.status === 200) { const put = c.put(key, res.clone()).catch(() => {}); if (ctx?.waitUntil) ctx.waitUntil(put); }
+  return res;
+}
+// Activity-log searches read raw rows, so each server process builds at most a few per minute.
+const LOG_LIM = { win: -1, n: 0 };
+function allowLog(now, max = 12) { const w = Math.floor(now / 60e3); if (w !== LOG_LIM.win) { LOG_LIM.win = w; LOG_LIM.n = 0; } return ++LOG_LIM.n <= max; }
+
 export const statsResponse = async (env, ctx, url) => {
   if (typeof env?.TRAP_SECRET !== "string" || env.TRAP_SECRET.length < 32 || !env.DB) return json({ on: false }, 200, { "Cache-Control": "public, max-age=60" });
-  const p = url ? new URL(url).searchParams : new URLSearchParams();
-  const days = Number(p.get("days")) || 7;
+  const u = url ? new URL(url) : new URL("https://fpcafe.albux.dev/api/trap");
+  const p = u.searchParams;
+  const days = RANGES.includes(Number(p.get("days"))) ? Number(p.get("days")) : 7;
+  const key = (q) => new Request(`${u.origin}/api/trap?${new URLSearchParams(q)}`);   // only the parameters we use
   if (p.get("view") === "log") {
-    const opt = { days, page: Math.trunc(Number(p.get("page")) || 0), kind: p.get("kind") || "", cc: p.get("cc") || "", q: p.get("q") || "", csv: p.get("format") === "csv" };
-    const body = await trapLog(env.DB, opt);
-    if (opt.csv) return new Response(body, { status: 200, headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fpcafe-honeypot-${RANGES.includes(days) ? days : 30}d.csv"`, "Cache-Control": "no-store" } });
-    return json(body, 200, { "Cache-Control": "public, max-age=30" });
+    const opt = { days: RANGES.includes(Number(p.get("days"))) ? days : 30, page: Math.max(0, Math.min(200, Math.trunc(Number(p.get("page")) || 0))),
+      kind: Object.hasOwn(ATTACK, p.get("kind") || "") ? p.get("kind") : "", cc: /^[A-Z?]{2}$/.test(p.get("cc") || "") ? p.get("cc") : "",
+      q: String(p.get("q") || "").replace(/[%_\\]/g, "").trim().slice(0, 40), csv: p.get("format") === "csv" };
+    return edgeCache(key({ view: "log", ...opt, csv: opt.csv ? 1 : 0 }), ctx, async () => {
+      if (!allowLog(Date.now())) return json({ error: "busy", retry: 30 }, 429, { "Retry-After": "30", "Cache-Control": "no-store" });
+      const body = await trapLog(env.DB, opt);
+      if (opt.csv) return new Response(body, { status: 200, headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fpcafe-honeypot-${opt.days}d.csv"`, "Cache-Control": "public, max-age=300" } });
+      return json(body, 200, { "Cache-Control": "public, max-age=60" });
+    });
   }
   if (p.get("view") === "layer") {   // read by MITRE's ATT&CK Navigator straight from its own site, hence CORS for that origin only
-    const d = RANGES.includes(days) ? days : 7;
-    return json(navLayer(await trapStats(env.DB, Date.now(), d), d), 200, { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": NAVIGATOR_ORIGIN,
-      "Cross-Origin-Resource-Policy": "cross-origin", Vary: "Origin" });
+    return edgeCache(key({ view: "layer", days }), ctx, async () => json(navLayer(await trapStats(env.DB, Date.now(), days), days), 200,
+      { "Cache-Control": "public, max-age=120", "Access-Control-Allow-Origin": NAVIGATOR_ORIGIN, "Cross-Origin-Resource-Policy": "cross-origin", Vary: "Origin" }));
   }
   const zone = /^[a-z0-9-]{1,40}\.[a-z]{2,12}$/.test(env.DECOY_ZONE || "") ? env.DECOY_ZONE : "albux.dev";
   const job = refreshCt(env.DB, zone).catch((e) => console.log("ct check failed", String(e?.message).slice(0, 100)));
   if (ctx?.waitUntil) ctx.waitUntil(job);
-  return json(await trapStats(env.DB, Date.now(), days), 200, { "Cache-Control": "public, max-age=60" });
+  return edgeCache(key({ days }), ctx, async () => json(await trapStats(env.DB, Date.now(), days), 200, { "Cache-Control": "public, max-age=60" }));
 };
 
 // ---------- MITRE ATT&CK Navigator layer ----------

@@ -42,7 +42,8 @@ test("canary tokens prove where and when they were taken, and can't be forged", 
 
 function fakeDb() {
   const rows = [];
-  const db = { rows, prepare: (q) => ({ q, bind: (...b) => ({ q, b, all: async () => ({ results: [] }) }), all: async () => ({ results: [] }) }),
+  const stmt = (q, b = []) => ({ q, b, all: async () => ({ results: [] }), first: async () => null, run: async () => ({}) });
+  const db = { rows, prepare: (q) => ({ ...stmt(q), bind: (...b) => stmt(q, b) }),
     batch: async (st) => { rows.push(...st.map((s) => s.q)); return []; } };
   return db;
 }
