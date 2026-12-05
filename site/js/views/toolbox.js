@@ -1,5 +1,6 @@
 // Toolbox: the analyst's investigation tools in one place. Everything runs in the browser; nothing is sent anywhere.
 import { $, h, html, put, ext, copyText, fmtDur, icon, fmtNum } from "../core.js";
+import { magicTool, whoisTool, dnsTool, timelineTool, qrTool, fetchWhois, renderWhois } from "../tools2.js";
 import { unwrap, extract, classify, pivots, TYPE_NAME, defang, refang, homograph } from "../ti.js";
 import { load, cveList } from "../data.js";
 import { detail, status, productName } from "../cvecard.js";
@@ -11,6 +12,10 @@ import { parseLogs, findings, topValues, toCsv, huntQueries, COLS } from "../log
 // [id, name, icon, colour, one-line description, group]
 const TOOLS = [
   ["lookup", "Lookup", "target", "#5CE1C6", "One indicator in, every useful pivot out.", "Investigate"],
+  ["whois", "WHOIS", "globe", "#5CE1C6", "Who registered a domain and when, or who owns an IP or network.", "Investigate", "Asks the registry"],
+  ["dns", "DNS and email security", "mail", "#7FB2FF", "Records plus SPF, DMARC, DKIM and MTA-STS: can this domain be spoofed?", "Investigate", "Asks public DNS"],
+  ["timeline", "Timeline builder", "timer", "#FFB547", "Paste logs from anywhere. Get one sorted UTC timeline.", "Investigate"],
+  ["qr", "QR code reader", "eye", "#FF8A8A", "Read a QR code from a screenshot, safely, and check the link.", "Investigate"],
   ["logs", "Log parser", "table", "#FFB547", "Paste raw logs. Get the useful fields, a summary and what stands out.", "Investigate"],
   ["hunt", "Hunt query builder", "code", "#5CE1C6", "Turn indicators into ready-to-run KQL, SPL, Elastic and SecOps searches.", "Investigate"],
   ["file", "File and hash check", "file", "#FFB547", "Hash a file, verify a download, and see what it really is.", "Investigate"],
@@ -21,7 +26,7 @@ const TOOLS = [
   ["look", "Lookalike domain", "eye", "#FF8A8A", "Punycode, mixed alphabets and brand lookalikes.", "Investigate"],
   ["ua", "User agent", "globe", "#A78BFA", "Browser, OS, bots, scanners and outdated versions.", "Investigate"],
   ["ps", "PowerShell decoder", "terminal", "#FF8A8A", "Decode -EncodedCommand, nested base64 and compressed payloads.", "Decode"],
-  ["decode", "Decode", "code", "#A78BFA", "Base64, URL encoding and hex.", "Decode"],
+  ["magic", "Magic decoder", "sparkle", "#A78BFA", "Works out the encoding and peels every layer. Or build a recipe by hand.", "Decode"],
   ["jwt", "JWT", "key", "#A78BFA", "Read a token's header and claims.", "Decode"],
   ["defang", "Defang", "lock", "#A78BFA", "Make indicators safe to paste, or refang them.", "Decode"],
   ["hash", "Hash ID", "hash", "#A78BFA", "Which algorithm made this hash?", "Decode"],
@@ -33,22 +38,22 @@ const TOOLS = [
 const T = Object.fromEntries(TOOLS.map((t) => [t[0], t]));
 
 export async function mount(sec) {
-  html(sec, `<div class="vh"><h1>Toolbox</h1><p>Investigation tools that run in your browser. Nothing you paste or drop leaves this page.</p></div>
+  html(sec, `<div class="vh"><h1>Toolbox</h1><p>Investigation tools for analysts. Most run entirely in your browser; the few that ask an outside service (WHOIS, DNS) say so and only run when you ask.</p></div>
   <div class="tbx"><nav class="tbx-nav" id="tbTabs" aria-label="Tools"></nav><div class="panel tbx-pane"><header class="tbx-head" id="tbHead"></header><div id="toolbox"></div></div></div>`);
   const groups = [...new Set(TOOLS.map((t) => t[5]))];
   put($("#tbTabs"), groups.map((g) => [h("p.tbx-g", g), TOOLS.filter((t) => t[5] === g).map(([k, l, ic, col]) => {
     const b = h("button", { type: "button", dataset: { t: k } }, icon(ic), h("span", l)); b.style.setProperty("--tc", col); return b;
   })]));
   $("#tbTabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) openTool(b.dataset.t); });
-  const want = new URLSearchParams(location.hash.split("?")[1] || "").get("t");
+  let want = new URLSearchParams(location.hash.split("?")[1] || "").get("t"); if (want === "decode") want = "magic";   // old links
   openTool(T[want] ? want : "lookup");
 }
-function openTool(t) {
-  const [, name, ic, col, desc] = T[t];
+function openTool(t, preset = "") {
+  const [, name, ic, col, desc, , net] = T[t];
   const head = $("#tbHead"); head.style.setProperty("--tc", col);
-  put(head, h("span.tbx-icon", icon(ic)), h("div", h("h2.tbx-h", name), h("p.tbx-d", desc)), h("span.tbx-local", icon("lock"), "Runs locally"));
+  put(head, h("span.tbx-icon", icon(ic)), h("div", h("h2.tbx-h", name), h("p.tbx-d", desc)), net ? h("span.tbx-local.net", icon("globe"), net) : h("span.tbx-local", icon("lock"), "Runs locally"));
   [...$("#tbTabs").querySelectorAll("button")].forEach((x) => { const on = x.dataset.t === t; x.classList.toggle("on", on); x.setAttribute("aria-current", on ? "true" : "false"); });
-  tool(t); bump("tool");
+  tool(t, preset); bump("tool");
 }
 
 // ---------- shared rendering ----------
@@ -95,7 +100,7 @@ function headers(raw) {
   return `From: ${from}\nReturn-Path: ${rp || "not found"}\nReply-To: ${reply || "not set"}\nSubject: ${get("Subject")[0] || ""}\nSPF: ${res("spf")}\nDKIM: ${res("dkim")}\nDMARC: ${res("dmarc")}\nHops: ${recv.length}\nIPs in chain: ${ips.join(", ") || "none"}\n\n${flags.length ? "Red flags:\n" + flags.map((x) => "• " + x).join("\n") : "No classic red flags. Still check links and attachments."}`;
 }
 
-function tool(t) {
+function tool(t, preset = "") {
   const box = $("#toolbox"); const inp = h("textarea.short", { spellcheck: "false", "aria-label": "Input" }); const out = outBox();
   const run = (fn) => { const go = () => { try { fancy(out, fn(inp.value)); } catch (e) { fancy(out, "• Couldn't read that: " + String(e.message || e).slice(0, 120)); } }; inp.addEventListener("input", go); go(); };
   const copyBtn = (label = "Copy result") => h("div.row", h("button.btn.sm", { type: "button", onclick: () => copyText(out._raw || "", "Copied") }, label));
@@ -109,11 +114,28 @@ function tool(t) {
       if (ind.type === "cve") { const c = cveList(await load("cves")).find((x) => x.id === ind.value); notes.push(c ? h("p.note.ok", "In today's feed: ", h("button.linkbtn", { type: "button", onclick: () => detail(c) }, `${productName(c)} · ${status(c)[0]}`)) : h("p.note", "Not in our current feed of recent exploited and critical CVEs.")); }
       if (["sha256", "sha1", "md5"].includes(ind.type)) notes.push(h("p.note", "Look up hashes. Don't upload company files to public sandboxes."));
       if (ind.type === "url" || ind.type === "domain") notes.push(h("p.note", "Don't open it in your normal browser. Share it as ", h("code", defang(ind.value))));
+      const live = h("div.lk-live");
+      const host = ind.type === "url" ? (() => { try { return new URL(refang(ind.value)).hostname; } catch { return ""; } })() : ind.value;
+      const canWhois = ["domain", "url", "ip", "ip6"].includes(ind.type) && host && !ind.private;
+      const actions = canWhois ? h("div.row.lk-actions",
+        h("button.btn.sm", { type: "button", onclick: async () => { put(live, h("p.muted.small", "Asking the registry…")); try { put(live, h("h4.sub4", "Registration (WHOIS)"), renderWhois(await fetchWhois(host))); } catch (e) { put(live, h("p.note.bad", String(e.message || e))); } } }, "WHOIS"),
+        /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":") ? null : h("button.btn.sm.ghost", { type: "button", onclick: () => openTool("dns", host) }, "DNS and email security"),
+        h("span.muted.small", "These ask outside services; the links below don't send anything until clicked.")) : null;
       put(o, h("p.lk-type", h("span.lk-badge", TYPE_NAME[ind.type]), h("code", ind.value), h("button.btn.ghost.sm", { type: "button", onclick: () => copyText(ind.value, "Copied") }, "Copy")),
-        notes, h("ul.pivots", pivots(ind).map(([l, u, why]) => h("li", ext(u, l), h("span.muted", why)))));
+        notes, actions, live, h("ul.pivots", pivots(ind).map(([l, u, why]) => h("li", ext(u, l), h("span.muted", why)))));
     };
     inp.rows = 2; inp.addEventListener("input", go); go();
     put(box, h("p.muted.small", "Nothing is sent until you click a link. Each opens in a new tab with no referrer."), inp, o);
+  } else if (t === "magic") {
+    magicTool(box);
+  } else if (t === "whois") {
+    whoisTool(box, preset);
+  } else if (t === "dns") {
+    dnsTool(box, preset);
+  } else if (t === "timeline") {
+    timelineTool(box);
+  } else if (t === "qr") {
+    qrTool(box);
   } else if (t === "file") {
     fileTool(box);
   } else if (t === "logs") {
@@ -196,14 +218,6 @@ function tool(t) {
     const go = () => { o2.textContent = inp.value.split("\n").map((l) => /\[\.\]|hxxp/i.test(l) ? l.replace(/\[\.\]/g, ".").replace(/hxxp/gi, "http").replace(/\[:\]/g, ":") : l.replace(/\./g, "[.]").replace(/^http/i, "hxxp")).join("\n"); };
     inp.addEventListener("input", go); go();
     put(box, h("p.muted.small", "Defanged IOCs can't be clicked by accident. Already defanged? It refangs them."), inp, o2, h("div.row", h("button.btn.sm", { type: "button", onclick: () => copyText(o2.textContent, "Copied") }, "Copy")));
-  } else if (t === "decode") {
-    inp.placeholder = "Base64, URL-encoded or hex"; inp.value = "SGVsbG8gZnJvbSB0aGUgU09D";
-    run((v) => { v = v.trim(); const res = []; const printable = (s) => s.replace(/[^\x20-\x7e\n\t]/g, "·");
-      if (/^[A-Za-z0-9+/=\s_-]+$/.test(v) && v.replace(/\s/g, "").length % 4 !== 1) { try { const bin = atob(v.replace(/\s/g, "").replace(/-/g, "+").replace(/_/g, "/")); res.push("Base64: " + printable(bin)); let u = ""; for (let i = 0; i + 1 < bin.length; i += 2) u += String.fromCharCode(bin.charCodeAt(i) | (bin.charCodeAt(i + 1) << 8)); if (/^[\x20-\x7e\s]+$/.test(u)) res.push("Base64 UTF-16LE: " + u); } catch { /* not base64 */ } }
-      if (/%[0-9a-f]{2}/i.test(v)) { try { res.push("URL decoded: " + decodeURIComponent(v)); } catch { /* bad */ } }
-      if (/^(0x)?([0-9a-f]{2}\s?)+$/i.test(v)) res.push("Hex: " + printable(v.replace(/^0x|\s/gi, "").match(/../g).map((x) => String.fromCharCode(parseInt(x, 16))).join("")));
-      return res.join("\n") || "Doesn't look like base64, URL encoding or hex."; });
-    put(box, h("p.muted.small", "Decodes in your browser. Nothing is executed. Never paste real case data into online decoders. For PowerShell, use the PowerShell decoder."), inp, out);
   } else if (t === "eventid") {
     eventTool(box);
   } else if (t === "port") {

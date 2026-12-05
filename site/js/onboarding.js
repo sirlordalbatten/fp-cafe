@@ -22,7 +22,14 @@ export function openOnboarding() {
     return wrap;
   };
   const name = h("input", { type: "text", maxlength: "24", placeholder: "A nickname, not your real username", value: p.name, id: "oName", autocomplete: "off" });
+  // The vendor list is long, so it gets a quick filter and a running count.
+  const stackN = h("p.muted.small.stack-n");
+  const stackFind = h("input.stack-find", { type: "search", placeholder: "Filter, e.g. fort, cisco, qnap", "aria-label": "Filter vendors", autocomplete: "off" });
   const role = choice(ROLES, p.role), siem = choice(SIEMS, p.siem), stack = choice(VENDORS, p.stack, true), humor = choice(["dry", "chaotic", "gentle"], p.humor);
+  stack.classList.add("stack-opt");
+  const showN = () => { const n = stack.value().length; stackN.textContent = n ? `${n} selected` : "None selected yet"; };
+  stack.addEventListener("click", () => setTimeout(showN, 0)); showN();
+  stackFind.addEventListener("input", () => { const q = stackFind.value.trim().toLowerCase(); [...stack.children].forEach((b) => { b.hidden = !!q && !b.textContent.toLowerCase().includes(q); }); });
   let buddy = p.buddy;
   const buddies = h("div.opt.buddies");
   for (const [k, b] of Object.entries(BUDDIES)) {
@@ -37,7 +44,7 @@ export function openOnboarding() {
     h("p.muted", "A few questions so your shift partner, digest and detections fit you. Stored only in this browser. You can skip."),
     h("div.field", h("label.l", { for: "oName" }, "What should we call you?"), name),
     h("div.field", h("span.l", "Your role"), role), h("div.field", h("span.l", "Your SIEM"), siem),
-    h("div.field", h("span.l", "What's in your stack? Pick any. The CVE menu can filter to just these."), stack),
+    h("div.field", h("span.l", "What's in your stack? Pick any. The CVE menu can filter to just these."), stackFind, stack, stackN),
     h("div.field", h("span.l", "Humour"), humor), h("div.field", h("span.l", "Pick your shift partner"), buddies),
     h("div.row", h("button.btn.primary", { onclick: () => {
       const first = !p.onboarded;

@@ -38,10 +38,29 @@ const ROOT = ["a password on a sticky note", "a test server nobody owned", "'tem
 function pane(p) {
   clearTimeout(breathT); clearInterval(tickT); const box = $("#brPane");
   if (p === "wrap") {
-    const grid = h("div.wrapgrid");
-    const fill = () => put(grid, Array.from({ length: 48 }, () => h("button.bub", { "aria-label": "Pop" }, pick(FPL))));
-    grid.addEventListener("click", (e) => { const b = e.target.closest(".bub"); if (!b || b.classList.contains("popped")) return; b.classList.add("popped"); b.textContent = ""; sfx("pop"); bump("pop"); statsUI(); if (![...grid.children].some((x) => !x.classList.contains("popped"))) { sting("win"); earn(2, "wrap"); setTimeout(fill, 600); } });
-    fill(); put(box, h("p.muted", "Every bubble is a false positive. Pop them."), grid, h("button.btn", { onclick: fill }, "The SIEM sent more"));
+    // A sheet of real-looking bubble wrap: offset rows of domed plastic bubbles. Each hides a false positive.
+    const ROWS = 6; const PER = () => (innerWidth < 480 ? 7 : innerWidth < 760 ? 8 : 9);
+    const sheet = h("div.bwrap", { role: "group", "aria-label": "Bubble wrap: every bubble is a false positive" });
+    const left = h("span.bw-left"); const last = h("span.bw-last.muted.small");
+    const count = () => { const n = sheet.querySelectorAll(".bub:not(.popped)").length; left.textContent = `${n} false positive${n === 1 ? "" : "s"} left`; return n; };
+    const fill = () => { put(sheet, Array.from({ length: ROWS }, (_, r) => h("div.bw-row" + (r % 2 ? ".odd" : ""), Array.from({ length: PER() - (r % 2) }, () => { const fp = pick(FPL);
+      return h("button.bub", { type: "button", "aria-label": `Pop the ${fp} false positive`, title: fp, dataset: { fp } }, h("span.bub-l", fp)); })))); last.textContent = ""; count(); };
+    const pop = (b) => {
+      if (!b || b.classList.contains("popped")) return;
+      b.classList.add("popping"); sfx("pop"); bump("pop");
+      setTimeout(() => { b.classList.remove("popping"); b.classList.add("popped"); b.setAttribute("aria-label", "Popped"); }, 90);
+      last.textContent = `Closed: ${b.dataset.fp} (false positive)`; statsUI();
+      if (count() === 0) { sting("win"); earn(2, "wrap"); setTimeout(fill, 900); }
+    };
+    sheet.addEventListener("click", (e) => pop(e.target.closest(".bub")));
+    // Drag across the sheet to pop a whole row, like running your thumb along real bubble wrap.
+    let down = false;
+    sheet.addEventListener("pointerdown", () => { down = true; });
+    window.addEventListener("pointerup", () => { down = false; }, { once: false });
+    sheet.addEventListener("pointerover", (e) => { if (down && e.pointerType === "mouse") pop(e.target.closest(".bub")); });
+    fill();
+    put(box, h("p.muted", "Every bubble is a false positive. Pop them, or hold the mouse down and drag along a row."), h("div.bw-bar", left, last), sheet,
+      h("button.btn", { type: "button", onclick: () => { fill(); sfx("page"); } }, "The SIEM sent more"));
   } else if (p === "breath") {
     const orb = h("div.orb", "ready"); const label = h("p.mono.muted", "Press start"); const btn = h("button.btn.primary", "Start the handshake");
     const seq = [["SYN", "breathe in", 4000, "in"], ["SYN-ACK", "hold", 4000, "hold"], ["ACK", "breathe out", 6000, "out"]];

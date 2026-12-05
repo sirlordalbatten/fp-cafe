@@ -12,7 +12,7 @@ export function profile() {
     name: str(p.name, 24).replace(/[<>]/g, ""),
     role: ROLES.includes(p.role) ? p.role : "L1 analyst",
     siem: SIEMS.includes(p.siem) ? p.siem : "Sentinel / Defender",
-    stack: arr(p.stack).filter((x) => typeof x === "string").slice(0, 12),
+    stack: arr(p.stack).filter((x) => typeof x === "string").slice(0, 45),
     humor: HUMOR.includes(p.humor) ? p.humor : "dry",
     buddy: KINDS.includes(p.buddy) ? p.buddy : ({ cat: "dex", owl: "noor", fox: "juno", panda: "theo" }[p.buddy] || "sunny"),
     callsign: /^[A-Za-z0-9_-]{3,16}$/.test(p.callsign) ? p.callsign : "",

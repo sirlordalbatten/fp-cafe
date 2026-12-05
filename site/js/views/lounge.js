@@ -287,6 +287,19 @@ function mapLeft() {
   }
   const ser = liveMap?.series?.length > 8 ? liveMap.series.map(([t, v]) => [t, v]) : (tm?.radar?.series || []).map(([t, v]) => [t + ":00Z", v]);
   if (ser.length > 4) out.push(h("div.ms", h("h4", liveMap?.series?.length > 8 ? "Attack traffic, last 24 hours" : "Attack traffic, 7 days"), traffic(ser)));
+  // SANS Internet Storm Center's overall threat level for the internet today.
+  const inf = String(liveMap?.isc?.infocon || "").toLowerCase();
+  if (["green", "yellow", "orange", "red"].includes(inf)) out.push(h("div.ms.isc-lvl", h("h4", "Internet threat level ", h("span.muted", "SANS ISC")),
+    h("p.ic-row", h("span.ic-dot.icd-" + inf), h("b", inf[0].toUpperCase() + inf.slice(1)), h("span.muted.small", INFOCON[inf]))));
+  // How Cloudflare stopped the attacks: which defence did the blocking.
+  const mit = (liveMap?.mitigation || []).filter((x) => Array.isArray(x) && x[1] > 0);
+  if (mit.length) {
+    const tot = mit.reduce((a, x) => a + x[1], 0) || 1; const top4 = mit.slice(0, 4);
+    const bar = h("div.mitbar", { role: "img", "aria-label": top4.map(([k, v]) => `${mitName(k)} ${v}%`).join(", ") },
+      top4.map(([k, v], i) => { const seg = h("i.mb" + i, { title: `${mitName(k)}: ${v}%` }); seg.style.width = (v / tot) * 100 + "%"; return seg; }));
+    out.push(h("div.ms", h("h4", "What stopped them ", h("span.muted", "Cloudflare")), bar,
+      h("ul.mitkey", top4.map(([k, v], i) => h("li", h("span.mk.mb" + i), mitName(k), h("b", v + "%"))))));
+  }
   put(box, out.length ? out : [h("p.muted.small", "Counters appear after the next data refresh.")]);
   counter(); clearInterval(counterTimer); counterTimer = setInterval(() => { if (onLounge()) counter(); }, 1000);
 }
@@ -299,15 +312,26 @@ function traffic(ser) {
   svg.append(el("circle", { cx: pts[peak][0], cy: pts[peak][1], r: 2.6, class: "tl-peak" }), el("circle", { cx: lastP[0], cy: lastP[1], r: 3, class: "tl-now" }));
   return h("div.tl", svg, h("span.muted.small", "Peak " + new Date(ser[peak][0]).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })));
 }
+const INFOCON = { green: "Nothing unusual", yellow: "A significant new threat is being watched", orange: "Major disruption under way", red: "Widespread outage or attack" };
+const MIT = { WAF: "Web firewall rules", DDOS: "DDoS protection", BOT_MANAGEMENT: "Bot management", IP_REPUTATION: "IP reputation", ACCESS_RULES: "Access rules", API_SHIELD: "API protection", DATA_LOSS_PREVENTION: "Data loss prevention" };
+const mitName = (k) => MIT[k] || String(k).toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 function rankRows(list, fmt, label = cname) {
   const max = list[0]?.[1] || 1;
-  return list.slice(0, 5).map(([k, v]) => { const f = h("i"); f.style.width = Math.max(4, (v / max) * 100) + "%"; return h("li", h("span", { title: label(k) }, label(k)), h("span.mbar", f), h("b", fmt(v))); });
+  return list.slice(0, 4).map(([k, v]) => { const f = h("i"); f.style.width = Math.max(4, (v / max) * 100) + "%"; return h("li", h("span", { title: label(k) }, label(k)), h("span.mbar", f), h("b", fmt(v))); });
 }
 function mapSide() {
   const lv = liveMap?.targets?.length; const tg = lv ? liveMap.targets : tm?.radar?.targets || []; const og = liveMap?.origins?.length ? liveMap.origins : tm?.radar?.origins || [];
   const when = lv ? "last 2 hours" : "last 24 hours"; const side = [];
   if (tg.length) side.push(h("div.ms", h("h4", "Most attacked countries ", h("span.muted", when)), h("ol", rankRows(tg, (v) => v + "%"))));
   if (og.length) side.push(h("div.ms", h("h4", "Attacks come from ", h("span.muted", when)), h("ol", rankRows(og, (v) => v + "%"))));
+  // The real, timestamped events behind the map, counted over the last 24 hours.
+  const ev = (live("events") || []).filter((e) => e && Date.now() - Date.parse(e.t) < 864e5);
+  const cnt = (k) => ev.filter((e) => e.k === k).length;
+  const trio = [["ransom", "ransomware claims"], ["c2", "new C2 servers"], ["mw", "malware samples"]].map(([k, l]) => [cnt(k), l]);
+  if (trio.some(([n]) => n)) side.push(h("div.ms", h("h4", "Last 24 hours ", h("span.muted", "real events")), h("div.ev24", trio.map(([n, l]) => h("span", h("b", fmtNum(n)), l)))));
+  const groups = {}; ev.filter((e) => e.k === "ransom" && e.g).forEach((e) => { groups[e.g] = (groups[e.g] || 0) + 1; });
+  const busy = Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (busy.length) side.push(h("div.ms", h("h4", "Busiest ransomware groups ", h("span.muted", "24 hours")), h("p.busy", busy.map(([g, n]) => h("span", g, h("b", String(n)))))));
   if (!side.length && rw?.countries30?.length) side.push(h("div.ms", h("h4", "Most ransomware victims"), h("ol", rankRows(rw.countries30.map(([k, v]) => [k.toUpperCase(), v]), (v) => v))));
   put($("#mapSide"), side.length ? side : [h("p.muted.small", "Live layers appear after the next data refresh.")]);
 }

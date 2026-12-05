@@ -142,12 +142,12 @@ function heat(rows) {
   const count = {}; rows.forEach((r) => { const k = r.L + "-" + r.I; count[k] = (count[k] || 0) + 1; });
   const cells = [];
   for (let L = 5; L >= 1; L--) {
-    cells.push(h("span.hm-ax", String(L)));
+    cells.push(h("span.rhm-ax", String(L)));
     for (let I = 1; I <= 5; I++) { const n = count[L + "-" + I] || 0; const [, bk] = band(L * I);
-      cells.push(h("span.hm-cell.b-" + bk + (n ? ".has" : ""), { title: `Likelihood ${L} × impact ${I}: ${n} risk${n === 1 ? "" : "s"}` }, n ? String(n) : "")); }
+      cells.push(h("span.rhm-cell.b-" + bk + (n ? ".has" : ""), { title: `Likelihood ${L} × impact ${I}: ${n} risk${n === 1 ? "" : "s"}` }, n ? String(n) : "")); }
   }
-  cells.push(h("span.hm-ax"), ...[1, 2, 3, 4, 5].map((i) => h("span.hm-ax", String(i))));
-  return h("div.hm-wrap", h("span.hm-yl", "Likelihood"), h("div.hm", { role: "img", "aria-label": `Heat map of ${rows.length} risks by likelihood and impact` }, cells), h("span.hm-xl", "Impact"));
+  cells.push(h("span.rhm-ax"), ...[1, 2, 3, 4, 5].map((i) => h("span.rhm-ax", String(i))));
+  return h("div.rhm-wrap", h("span.rhm-yl", "Likelihood"), h("div.rhm", { role: "img", "aria-label": `Heat map of ${rows.length} risks by likelihood and impact` }, cells), h("span.rhm-xl", "Impact"));
 }
 function register() {
   const box = $("#grcReg"); if (!box) return;

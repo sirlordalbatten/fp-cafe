@@ -115,8 +115,8 @@ export const NUDGE = {eyes:[20,"20-20-20: look at something 20 ft away for 20 se
   stretch:[90,"Stand up, roll your shoulders. The alerts will wait 60 seconds."],focus:[25,"Focus block done. Take 5 — try the Break Room."]};
 export const DEFAULT_CK = ["Check SIEM/EDR health dashboards (ingestion OK?)","Read the previous shift's handover","Review open high-severity incidents","Check today's Morning Brew for new KEV items","Confirm on-call / escalation contacts","Do today's SOCdle (morale is a control)"];
 export const ROLES = ["L1 analyst","IR / L2","Detection eng","Threat hunter","SOC manager"];
-export const SIEMS = ["Sentinel / Defender","Splunk","Google SecOps","Elastic","QRadar","Other"];
-export const VENDORS = ["Microsoft","Cisco","Fortinet","Palo Alto","Ivanti","Citrix","VMware","Linux","Open source"];
+export const SIEMS = ["Sentinel / Defender","Splunk","Google SecOps","Elastic","QRadar","CrowdStrike Falcon","Wazuh","Sumo Logic","LogRhythm","Exabeam","Datadog","Other"];
+export const VENDORS = ["Microsoft","Google","Apple","Linux","Cisco","Fortinet","Palo Alto","Check Point","Juniper","SonicWall","F5","Ivanti","Citrix","VMware","Zyxel","Sophos","Trend Micro","Oracle","SAP","Adobe","Atlassian","GitLab","Jenkins","Apache","WordPress","Progress","SolarWinds","ConnectWise","Kaseya","Zoho","Veeam","Commvault","Synology","QNAP","D-Link","TP-Link","Netgear","Hewlett Packard","Dell","Samsung","Mozilla","Open source"];
 export const BUDDIES = {
   sunny:{e:"",n:"Sunny",d:"L1 analyst. Energetic, curious, asks the questions others skip."},
   dex:{e:"",n:"Dex",d:"Senior analyst. Deadpan, seen it all, rarely wrong."},

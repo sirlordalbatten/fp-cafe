@@ -24,6 +24,8 @@ export const SOURCES = [
   ["Splunk Security Content", "https://github.com/splunk/security_content", "Splunk detections"],
   ["Microsoft Sentinel", "https://github.com/Azure/Azure-Sentinel", "KQL analytics rules"],
   ["Google SecOps detection rules", "https://github.com/chronicle/detection-rules", "YARA-L rules"],
+  ["IANA RDAP registries", "https://data.iana.org/rdap/", "WHOIS lookups in the Toolbox, answered by the official registries"],
+  ["Cloudflare DNS over HTTPS", "https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/", "DNS and email-security checks in the Toolbox"],
   ["Cert Spotter", "https://sslmate.com/certspotter/", "When the honeypot's decoy certificates appeared in public logs"],
   ["Public news feeds", "#brew", "Security, AI and government headlines, each linked to the original"],
 ];

@@ -11,6 +11,7 @@ You can expect a reply within 7 days. Good-faith research is welcome; please don
 ## In scope
 - Submitting leaderboard scores that weren't earned (bypassing run tokens, timing checks or proof-of-work)
 - Injection into the leaderboard API or D1
+- Making the WHOIS lookup (`/api/rdap`) contact anything other than the official RDAP servers IANA lists, or return personal contact details
 - Poisoning the data pipeline (`pipeline/refresh.py`) so it publishes unsafe content
 - XSS or script injection, including through saved localStorage values or team challenge / result codes
 - Bypassing the Content Security Policy or Trusted Types (writing HTML or loading a script without going through the policies in `site/js/core.js`)
