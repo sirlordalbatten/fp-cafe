@@ -57,6 +57,10 @@ test("roll-ups match the raw hits, old data is back-filled, and snapshots are sh
   assert.equal(a.generated, c.generated);
   assert.ok(a.week <= b.week && b.week <= c.week);
   assert.equal(a.week, a.today, "the 1-day range is today");
+  // Tool-by-trap flows add up to the same totals, including data that existed before the upgrade.
+  const flows30 = c.flows.reduce((x, f) => x + f[2], 0);
+  assert.ok(flows30 > 0 && flows30 <= c.week, "flows are a subset of the 30-day total (top 80 pairs)");
+  assert.ok(c.flows.every((f) => typeof f[0] === "string" && typeof f[1] === "string" && f[2] > 0));
   // Stats never scan trap_hits; only the one-time back-fill reads it.
   const statsReads = db.log.filter((q) => /FROM trap_hits/.test(q) && !/^INSERT/.test(q));
   assert.equal(statsReads.length, 0, "stats read the roll-ups, not trap_hits");

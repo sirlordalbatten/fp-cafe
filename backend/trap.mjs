@@ -201,6 +201,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS trap_dc (day TEXT NOT NULL, cc TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, cc))",
   "CREATE TABLE IF NOT EXISTS trap_da (day TEXT NOT NULL, asn INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, asn))",
   "CREATE TABLE IF NOT EXISTS trap_dp (day TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, path, kind))",
+  "CREATE TABLE IF NOT EXISTS trap_dtk (day TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, tool, kind))",   // who hit which trap: the flow chart
   // Finished stats, shared by every server and visitor until they're a few minutes old.
   "CREATE TABLE IF NOT EXISTS trap_snap (k TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS trap_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)",
@@ -215,13 +216,19 @@ const ROLLUP_FILL = [
   "INSERT INTO trap_dp (day, path, kind, n) SELECT day, path, kind, SUM(n) FROM trap_hits WHERE 1 GROUP BY day, path, kind ON CONFLICT(day, path, kind) DO UPDATE SET n = excluded.n",
   "INSERT INTO trap_meta (k, v) VALUES ('rollup', 1) ON CONFLICT(k) DO NOTHING",
 ];
+// Added in v6.16: tool-by-trap counts. Filled once, separately, because 'rollup' is already set on live sites.
+const ROLLUP_FILL_2 = [
+  "INSERT INTO trap_dtk (day, tool, kind, n) SELECT day, tool, kind, SUM(n) FROM trap_hits WHERE 1 GROUP BY day, tool, kind ON CONFLICT(day, tool, kind) DO UPDATE SET n = excluded.n",
+  "INSERT INTO trap_meta (k, v) VALUES ('rollup2', 1) ON CONFLICT(k) DO NOTHING",
+];
 export const TRAP_SCHEMA = SCHEMA;
 let ready = false;
 async function ensureSchema(db) {
   if (ready) return;
   await db.batch(SCHEMA.map((q) => db.prepare(q)));
-  const done = await quiet(() => db.prepare("SELECT v FROM trap_meta WHERE k = 'rollup'").first());
-  if (!done) await db.batch(ROLLUP_FILL.map((q) => db.prepare(q)));   // one batch = one transaction
+  const done = await quiet(() => db.prepare("SELECT k FROM trap_meta WHERE k IN ('rollup', 'rollup2')").all().then((r) => (r.results || []).map((x) => x.k)));
+  if (!done?.includes("rollup")) await db.batch(ROLLUP_FILL.map((q) => db.prepare(q)));   // one batch = one transaction
+  if (!done?.includes("rollup2")) await db.batch(ROLLUP_FILL_2.map((q) => db.prepare(q)));
   ready = true;
 }
 const LIM = { win: -1, writes: 0, per: new Map() };
@@ -246,6 +253,7 @@ export async function record(db, r) {
     db.prepare("INSERT INTO trap_dc (day, cc, n) VALUES (?1, ?2, 1) ON CONFLICT(day, cc) DO UPDATE SET n = n + 1").bind(day, r.cc),
     db.prepare("INSERT INTO trap_da (day, asn, n) VALUES (?1, ?2, 1) ON CONFLICT(day, asn) DO UPDATE SET n = n + 1").bind(day, r.asn),
     db.prepare("INSERT INTO trap_dp (day, path, kind, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT(day, path, kind) DO UPDATE SET n = n + 1").bind(day, r.label, r.kind),
+    db.prepare("INSERT INTO trap_dtk (day, tool, kind, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT(day, tool, kind) DO UPDATE SET n = n + 1").bind(day, r.tool, r.kind),
   ];
   if (r.decoy) st.push(db.prepare("INSERT INTO trap_decoys (host, first, last, n, tool, cc, asn) VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5) ON CONFLICT(host) DO UPDATE SET last = ?2, n = n + 1")
     .bind(r.decoy, r.now, r.tool, r.cc, r.asn));
@@ -255,7 +263,7 @@ export async function record(db, r) {
   if (Math.random() < 0.01) {
     const old = dayKey(r.now - 30 * 864e5);
     st.push(db.prepare("DELETE FROM trap_hits WHERE day < ?1").bind(old), db.prepare("DELETE FROM trap_seen WHERE day < ?1").bind(old),
-      ...["trap_dk", "trap_dt", "trap_dc", "trap_da", "trap_dp"].map((t) => db.prepare(`DELETE FROM ${t} WHERE day < ?1`).bind(old)),
+      ...["trap_dk", "trap_dt", "trap_dc", "trap_da", "trap_dp", "trap_dtk"].map((t) => db.prepare(`DELETE FROM ${t} WHERE day < ?1`).bind(old)),
       db.prepare("DELETE FROM trap_hours WHERE hr < ?1").bind(Math.floor((r.now - 30 * 864e5) / HOUR)),
       db.prepare("DELETE FROM trap_events WHERE id NOT IN (SELECT id FROM trap_events ORDER BY id DESC LIMIT 300)"));
   }
@@ -351,12 +359,13 @@ async function buildAll(db, now) {
   const starts = { 1: dayKey(now), 7: dayKey(now - 6 * 864e5), 30: dayKey(now - 29 * 864e5) };
   const all = (q, ...b) => db.prepare(q).bind(...b).all().then((r) => r.results || []);
   const d30 = starts[30];
-  const [dk, dt, dc, da, dp, seen1, seen7, seen30, csp, asnNames, hours, events, first, decoys, ct, mEvents, months, mailEv] = await Promise.all([
+  const [dk, dt, dc, da, dp, dtk, seen1, seen7, seen30, csp, asnNames, hours, events, first, decoys, ct, mEvents, months, mailEv] = await Promise.all([
     all("SELECT day, kind, n FROM trap_dk WHERE day >= ?1", d30),
     all("SELECT day, tool, n FROM trap_dt WHERE day >= ?1", d30),
     all("SELECT day, cc, n FROM trap_dc WHERE day >= ?1", d30),
     all("SELECT day, asn, n FROM trap_da WHERE day >= ?1", d30),
     all("SELECT day, path, kind, n FROM trap_dp WHERE day >= ?1", d30),
+    all("SELECT day, tool, kind, n FROM trap_dtk WHERE day >= ?1", d30).catch(() => []),
     all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", starts[1]),
     all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", starts[7]),
     all("SELECT depth, COUNT(DISTINCT sid) AS n FROM trap_seen WHERE day >= ?1 GROUP BY depth", d30),
@@ -374,6 +383,7 @@ async function buildAll(db, now) {
   const names = new Map(asnNames.map((a) => [a.asn, a.name]));
   const K = byRange(dk, (r) => r.kind, starts), T = byRange(dt, (r) => r.tool, starts), C = byRange(dc, (r) => r.cc, starts);
   const A = byRange(da, (r) => r.asn, starts), P = byRange(dp, (r) => r.path + "\u0000" + r.kind, starts), X = byRange(csp, (r) => r.directive + "\u0000" + r.blocked, starts);
+  const F = byRange(dtk, (r) => r.tool + "\u0000" + r.kind, starts);
   const seen = { 1: seen1, 7: seen7, 30: seen30 };
   const ranges = {};
   for (const d of RANGES) {
@@ -386,6 +396,7 @@ async function buildAll(db, now) {
       networks: top(new Map([...A[d]].filter(([asn]) => asn > 0)), d === 30 ? 400 : 80).map((x) => ({ asn: x.asn, name: names.get(x.asn) || "", n: x.n })),
       funnel: [1, 2, 3].map((x) => seen[d].find((y) => y.depth === x)?.n || 0),
       csp: top(X[d], 20).map((x) => [x.directive, x.blocked, x.n]),
+      flows: top(F[d], 80).map((x) => [x.tool, x.kind, x.n]),
     };
   }
   const mails = new Map();
@@ -430,6 +441,7 @@ export async function trapStats(db, now = Date.now(), days = 7) {
       return { addr: `${local}@`, where, n: x?.n || 0, first: x?.first || null }; }),
     emailEvents: s.mailEv.map((e) => ({ t: new Date(e.ts).toISOString(), detail: e.detail })),
     csp: r.csp,
+    flows: r.flows || [],
   };
   body.sigma = await sigmaRules(body, s.mEvents, s.at);
   cache.set("stats" + days, { at: now, body });

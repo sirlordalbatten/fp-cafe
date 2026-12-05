@@ -1,7 +1,9 @@
-// My corner: your shift partner, check-in, daily quests, horoscope, level, badges, mood week, visits, stickers, watchlist, your data.
-import { $, h, html, put, store, todayKey, toast, copyText, modal, obj, icon, pick, pickDay, seedFrom, mulberry32, on, setHTML } from "../core.js";
+// My corner: settings, your shift partner, check-in, daily quests, horoscope, level, badges, mood week, visits, stickers, watchlist, your data.
+import { $, h, html, put, store, todayKey, toast, copyText, modal, obj, icon, pick, pickDay, seedFrom, mulberry32, on, emit, setHTML } from "../core.js";
 import { profile, saveProfile, level, stats, moods, visit, inv, quests, setMood, todayMood, earn, xp } from "../state.js";
 import { sfx } from "../audio.js";
+import { pref, setPref, HOMES } from "../prefs.js";
+import { popSettings } from "../incidents.js";
 import { openOnboarding, partnerPicker } from "../onboarding.js";
 import { joinBoards } from "../board.js";
 import { load, cveList } from "../data.js";
@@ -19,7 +21,8 @@ const BADGES = [
 ];
 
 export async function mount(sec) {
-  html(sec, `<div class="vh"><h1>My corner</h1><p>Your level, badges, mood week and watchlist. It all lives in this browser: no account, nothing to leak.</p></div>
+  html(sec, `<div class="vh"><h1>My corner</h1><p>Your settings, shift partner, level, badges and watchlist. It all lives in this browser: no account, nothing to leak.</p></div>
+  <section class="panel settings" id="settings" aria-labelledby="setH"><div class="ph"><h3 id="setH">Settings</h3><span class="muted small">saved in this browser only</span></div><div class="set-grid" id="setGrid"></div></section>
   <div class="panel"><div class="ph"><h3>Your shift partner</h3><span class="muted small" id="partnerNow"></span></div><div id="partnerPick"></div></div>
   <div class="three">
     <div class="panel"><div class="ph"><h3>How are you, really?</h3></div><div class="moods" id="moods"></div><p class="muted small" id="moodReply"></p></div>
@@ -38,15 +41,50 @@ export async function mount(sec) {
   <div class="panel"><div class="ph"><h3>Badges</h3><span class="muted" id="bdgCount"></span></div><div class="badges" id="badges"></div></div>
   <div class="panel"><div class="ph"><h3>Sticker album</h3><span class="muted" id="albumCount"></span><a class="link" href="#shop">Get capsules</a></div><div class="album" id="album"></div></div>
   <div class="panel"><div class="ph"><h3>CVE watchlist</h3><span class="muted">star cards on the CVE menu</span></div><div class="cards" id="watch"></div></div>
-  <div class="panel"><div class="ph"><h3>Your data</h3></div>
-    <p class="muted">Move your progress to another browser: copy it here, paste it there. Nothing touches a server.</p>
-    <div class="row"><button class="btn sm" id="expBtn">Copy my data</button><button class="btn sm" id="impBtn">Import</button><button class="btn ghost sm" id="wipeBtn">Erase everything</button></div></div>`);
+`);
   $("#editProf").addEventListener("click", openOnboarding);
   partnerUI(); moodsUI(); questsUI(); horoscope();
   on("stat", questsUI); on("quests", questsUI); on("mood", questsUI); on("profile", () => { horoscope(); partnerUI(); });
-  $("#expBtn").addEventListener("click", exportData); $("#impBtn").addEventListener("click", importData); $("#wipeBtn").addEventListener("click", wipe);
+  settingsUI();
   show();
 }
+// ---------- settings ----------
+// Sound controls drive the same switches as the radio panel in the top bar, so the two always agree.
+function mirror(id, ev, set) { const el = $("#" + id); if (!el) return; set(el); el.dispatchEvent(new Event(ev, { bubbles: true })); }
+function settingsUI() {
+  const grid = $("#setGrid"); if (!grid) return;
+  const sw = (label, help, get, set) => { const i = h("input", { type: "checkbox", role: "switch" }); i.checked = !!get(); i.addEventListener("change", () => set(i.checked));
+    return h("label.set-row", h("span.set-t", h("b", label), help ? h("span.muted.small", help) : null), i); };
+  const choose = (label, help, opts, cur, set) => { const sel = h("select", { "aria-label": label }, opts.map(([v, l]) => h("option", { value: String(v), selected: String(v) === String(cur) }, l))); sel.addEventListener("change", () => set(sel.value));
+    return h("label.set-row", h("span.set-t", h("b", label), help ? h("span.muted.small", help) : null), sel); };
+  const group = (title, ...rows) => h("div.set-g", h("h4", title), rows);
+  const vol = h("input", { type: "range", min: "0", max: "100", "aria-label": "Volume" }); vol.value = String(Number(store.get("vol", 60)));
+  vol.addEventListener("input", () => mirror("vol", "input", (el) => { el.value = vol.value; }));
+  const ps = popSettings();
+  put(grid,
+    group("Sound",
+      sw("Sound effects", "Clicks, pops and alerts. All made in your browser.", () => $("#sfxOn")?.checked, (v) => mirror("sfxOn", "change", (el) => { el.checked = v; })),
+      h("label.set-row", h("span.set-t", h("b", "Volume"), h("span.muted.small", "Effects and the radio")), vol),
+      sw("City lights", "The animated skyline behind the page.", () => $("#skyOn")?.checked, (v) => mirror("skyOn", "change", (el) => { el.checked = v; }))),
+    group("Comfort",
+      sw("Reduce motion", "Stops animations. Fully applies after a reload.", () => pref("calm"), (v) => setPref("calm", v)),
+      sw("Bigger text", "Makes everything about 12% larger.", () => pref("big"), (v) => setPref("big", v)),
+      sw("Pager headlines", "The scrolling news strip on the Lounge.", () => pref("pagerOn"), (v) => setPref("pagerOn", v)),
+      sw("Shift partner on screen", "Your little buddy in the corner.", () => pref("buddyOn"), (v) => setPref("buddyOn", v))),
+    group("Live data and alerts",
+      sw("Live updates", "Off: pages load fresh data when you open them, then stay still. Saves battery and data.", () => pref("liveOn"), (v) => setPref("liveOn", v)),
+      sw("Surprise incidents", "Short pop-up scenarios to keep you sharp.", () => ps.on, (v) => { store.set("popOn", v); emit("popSettings"); }),
+      choose("How often", "", [[20, "About every 20 minutes"], [40, "About every 40 minutes"], [60, "About every hour"], [120, "About every 2 hours"]], ps.every, (v) => { store.set("popEvery", Number(v)); emit("popSettings"); })),
+    group("Start-up",
+      choose("Start page", "Where FP Café opens when you visit the bare address.", HOMES, pref("home"), (v) => setPref("home", v)),
+      choose("Honeypot opens on", "", [[1, "Today"], [7, "7 days"], [30, "30 days"]], pref("trapDays"), (v) => setPref("trapDays", Number(v))),
+      h("div.set-row", h("span.set-t", h("b", "Role, SIEM and stack"), h("span.muted.small", "Shapes your digest, detections and the CVE menu's \"my stack\" filter.")), h("button.btn.sm", { type: "button", onclick: openOnboarding }, "Edit"))),
+    group("Your data",
+      h("p.muted.small", "Move your progress to another browser: copy it here, paste it there. Nothing touches a server."),
+      h("div.row", h("button.btn.sm", { type: "button", onclick: exportData }, "Copy my data"), h("button.btn.sm", { type: "button", onclick: importData }, "Import"),
+        h("button.btn.ghost.sm", { type: "button", onclick: wipe }, "Erase everything"))));
+}
+
 export async function show() {
   if (!$("#lvlNum")) return;
   const L = level(); $("#lvlNum").textContent = L.n; $("#lvlTitle").textContent = L.title; $("#lvlXp").textContent = L.next ? `${L.xp} / ${L.next} XP` : `${L.xp} XP, max level`; $("#lvlBar").style.width = L.pct + "%";

@@ -1,5 +1,6 @@
 // Entry point: router, top strip, radio, background, onboarding.
 // Each section lives in js/views/<name>.js and is loaded the first time it's opened.
+import { pref, applyPrefs } from "./prefs.js";
 import { $, $$, h, icon, store, on, emit, toast, pad, nextPatchTuesday, ago, RM, countUp, fmtNum, num } from "./core.js";
 
 // A new deploy went out while this tab was open: offer a reload instead of showing old code.
@@ -103,8 +104,11 @@ const VIEW_FEEDS = { lounge: ["map", "events", "cves"], underattack: ["events", 
 const EVERY = { map: 90e3, events: 90e3, cves: 150e3, news: 150e3, soc: 300e3, ai: 240e3, detect: 300e3 };
 const lastPull = {};
 let pulling = false;
+let polledOnce = false;
 async function livePoll() {
   if (document.visibilityState !== "visible" || pulling) return;
+  if (!pref("liveOn") && polledOnce) return;   // "Live updates" off in My corner: load once, then stay still
+  polledOnce = true;
   const view = current;
   const want = (VIEW_FEEDS[view] || ["cves"]).filter((f) => Date.now() - (lastPull[f] || 0) >= EVERY[f]);
   if (!want.length) return;
@@ -194,6 +198,9 @@ function sky() {
 // ---------- boot ----------
 function boot() {
   tidy();
+  applyPrefs();
+  // Start page: only when the visitor arrives with no page in the address.
+  { const home = pref("home"); if (!location.hash && home && home !== "lounge" && VIEWS.includes(home)) history.replaceState(null, "", "#" + home); }
   const v = visit();
   applyTheme(inv().theme);
   strip(); tick(); setInterval(tick, 15000);

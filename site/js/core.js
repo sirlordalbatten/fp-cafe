@@ -3,7 +3,8 @@
 //   through textContent (h()) or esc(). Never raw innerHTML.
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-export const RM = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Reduced motion: the system setting, or "Reduce motion" in My corner (read directly so it applies before anything animates).
+export const RM = matchMedia("(prefers-reduced-motion: reduce)").matches || (() => { try { return localStorage.getItem("fpc2_pref_calm") === "true"; } catch { return false; } })();
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 

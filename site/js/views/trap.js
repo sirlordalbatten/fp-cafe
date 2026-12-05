@@ -2,13 +2,14 @@
 // Data comes from /api/trap (counts and labels only, no IP addresses). See backend/trap.mjs for the traps.
 import { $, h, html, put, ext, ago, arr, num, str, fmtNum, visible, copyText } from "../core.js";
 import { live } from "../live.js";
+import { pref } from "../prefs.js";
 
 const SRC = "https://github.com/sirlordalbatten/fp-cafe/blob/main/backend/trap.mjs";
 const KIND = { secret: "Secret files", scan: "Wordlist scans", vuln: "Vulnerability scans", depth2: "Followed the trail", depth3: "Tried the keys",
   tripwire: "AI tripwire", payload: "Exploit attempts", canary: "Stolen key attempts", decoy: "Decoy hosts", login: "Sign-in attempts", email: "Email traps", other: "Other probes" };
 const RANGE = { 1: "today", 7: "7 days", 30: "30 days" };   // "today" is the UTC day, the same day the counters use
 const SPAN = (d) => (d === 1 ? "today (UTC)" : `the last ${RANGE[d] || d + " days"}`);
-let data = null, timer = 0, days = 7;
+let data = null, timer = 0, days = [1, 7, 30].includes(pref("trapDays")) ? pref("trapDays") : 7;
 const log = { open: false, page: 0, kind: "", cc: "", q: "", rows: [], more: false, busy: false };
 const cc = (c) => { try { return c === "??" ? "Unknown" : new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
 
@@ -32,6 +33,7 @@ export async function mount(sec) {
     </dl>
     <p class="small">Source: <span id="trSrc"></span></p></section>`);
   put($("#trSrc"), ext(SRC, "backend/trap.mjs on GitHub"));
+  [...$("#trRange").children].forEach((x) => { const on = Number(x.dataset.d) === days; x.classList.toggle("on", on); x.setAttribute("aria-pressed", String(on)); });
   $("#trRange").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; days = Number(b.dataset.d);
     [...$("#trRange").children].forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); pull(); if (log.open) { log.page = 0; pullLog(); } });
   put($("#trK"), [h("option", { value: "" }, "All"), ...Object.entries(KIND).map(([k, l]) => h("option", { value: k }, l))]);
@@ -107,6 +109,7 @@ function render() {
   put(box,
     h("div.tr-nums", [[fmtNum(num(d.today, 0, 0)), "probes today (UTC)"], num(d.days, 7, 1, 30) === 1 ? [fmtNum(num(d.last24, 0, 0)), "probes in the last 24 hours"] : [fmtNum(week), `probes in ${rl}`], [fmtNum(num(d.netCount, 0, 0)), "networks"], [fmtNum(num(arr(d.kinds).find((k) => k.kind === "canary")?.n, 0, 0)), "stolen-key attempts"]]
       .map(([n, l]) => h("div", h("b", n), h("span", l)))),
+    flowChart(d),
     h("div.tr-grid",
       h("section.panel", h("div.ph", h("h3", "How deep they got"), h("span.muted.small", `distinct visitors, ${rl}`)),
         h("ol.tr-funnel", steps.map(([t, s], i) => { const w = h("i"); w.style.width = Math.max(f[i] ? 4 : 0, ((f[i] || 0) / fmax) * 100) + "%";
@@ -194,6 +197,80 @@ function sigma(d) {
     h("p.muted.small", "Sigma rules for web server logs, rebuilt every minute from what the traps actually saw. Convert them for Splunk, Sentinel, Elastic or Google SecOps with sigma-cli, then test them on your own logs before you turn them on."),
     h("div.tr-sig", rules.map((r) => h("details", h("summary", h("b", r.title), h("span.muted.small", ` ${r.file}`)), h("pre.tr-yaml", r.yaml),
       h("div.row", h("button.btn.sm", { type: "button", onclick: () => copyText(r.yaml, "Rule copied") }, "Copy"), h("button.btn.ghost.sm", { type: "button", onclick: () => save(r.file, r.yaml) }, "Download"))))));
+}
+
+// ---------- attack flow (SASE-style): who came, where they came in, what they went for ----------
+// Built from real tool-by-trap counts. The middle column follows from the trap itself (decoy hosts and
+// sign-ins arrive on the decoy subdomains, mail on the email traps, the rest on the main site).
+const SVGNS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); kids.flat().forEach((c) => c != null && e.append(c)); return e; };
+const svText = (attrs, text) => { const t = sv("text", attrs); t.textContent = text; return t; };
+const ENTRY = { decoy: "decoys", login: "decoys", email: "mail" };
+const ENTRIES = [["site", "Main site", "fpcafe.albux.dev paths"], ["decoys", "Decoy subdomains", "found via certificate logs"], ["mail", "Email traps", "addresses hidden as bait"]];
+const TACTIC = (kind) => { const t = (ATTACK_IDS[kind] || ""); return /^T1595|^T1596|^T1589/.test(t) ? "Recon" : /^T1552|^T1110/.test(t) ? "Credential access" : /^T1078|^T1190/.test(t) ? "Initial access" : kind === "tripwire" ? "AI agent" : ""; };
+const ATTACK_IDS = { secret: "T1552.001", scan: "T1595.003", vuln: "T1595.002", depth2: "T1595.003", depth3: "T1078", payload: "T1190", canary: "T1078", decoy: "T1596.003", login: "T1110", email: "T1589.002", other: "T1595" };
+function flowChart(d) {
+  const flows = arr(d.flows).filter((f) => Array.isArray(f) && f.length === 3).map(([t, k, n]) => [str(t, 40) || "unknown", str(k, 20), num(n, 0, 0)]).filter((f) => f[2] > 0 && KIND[f[1]]);
+  if (flows.length < 2) return null;
+  // Left: the six busiest tools, the rest folded into "Everything else".
+  const byTool = new Map(); flows.forEach(([t, , n]) => byTool.set(t, (byTool.get(t) || 0) + n));
+  const topTools = [...byTool].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([t]) => t);
+  const tool = (t) => (topTools.includes(t) ? t : "Everything else");
+  const L = new Map(), C = new Map(), R = new Map(), LC = new Map(), CR = new Map();
+  for (const [t, k, n] of flows) {
+    const l = tool(t), c = ENTRY[k] || "site", r = k;
+    L.set(l, (L.get(l) || 0) + n); C.set(c, (C.get(c) || 0) + n); R.set(r, (R.get(r) || 0) + n);
+    LC.set(l + "|" + c, (LC.get(l + "|" + c) || 0) + n); CR.set(c + "|" + r, (CR.get(c + "|" + r) || 0) + n);
+  }
+  const total = [...L.values()].reduce((a, b) => a + b, 0);
+  const W = 1080, top = 70, usable = 300;
+  const scale = usable / total;
+  // Each node gets at least a label's height of room, so small ones never overlap; the chart grows to fit.
+  const lay = (map, order, x, gap, slot) => { const keys = order.filter((k) => map.has(k)); let y = top; const out = new Map();
+    for (const k of keys) { const hgt = Math.max(3, map.get(k) * scale); out.set(k, { y, h: hgt, x, n: map.get(k), inY: y, outY: y }); y += Math.max(hgt, slot) + gap; } return { nodes: out, end: y }; };
+  const lOrder = [...L.keys()].sort((a, b) => (a === "Everything else") - (b === "Everything else") || L.get(b) - L.get(a));
+  const cOrder = ENTRIES.map((e) => e[0]);
+  const rOrder = [...R.keys()].sort((a, b) => cOrder.indexOf(ENTRY[a] || "site") - cOrder.indexOf(ENTRY[b] || "site") || R.get(b) - R.get(a));
+  const Ln = lay(L, lOrder, 170, 10, 30), Cn = lay(C, cOrder, 500, 70, 20), Rn = lay(R, rOrder, 770, 6, 18);
+  const H = Math.max(Ln.end, Cn.end, Rn.end) + 14;
+  const COL = { site: "#5CE1C6", decoys: "#F5B841", mail: "#A78BFA" };
+  const TOOLC = ["#9CC3FF", "#FF8A8A", "#7FE3B5", "#F2A65A", "#C9B8FF", "#5BC0EB"]; const toolCol = (k) => (k === "Everything else" ? "#7C879F" : TOOLC[lOrder.indexOf(k) % TOOLC.length]);
+  const ribbons = [];
+  const ribbon = (a, b, n, color, key) => {
+    const w = n * scale; const y0 = a.outY, y1 = b.inY; a.outY += w; b.inY += w;
+    const x0 = a.x + 10, x1 = b.x, mx = (x0 + x1) / 2;
+    const p = `M${x0},${y0} C${mx},${y0} ${mx},${y1} ${x1},${y1} L${x1},${y1 + w} C${mx},${y1 + w} ${mx},${y0 + w} ${x0},${y0 + w} Z`;
+    const path = sv("path", { d: p, fill: color, class: "fl-rib", "data-k": key });
+    const title = sv("title"); title.textContent = `${key.replace(/[LCR]:/g, "").replace(" ", " to ").replace("site", "main site").replace("decoys", "decoy subdomains").replace("mail", "email traps")}: ${fmtNum(n)} hits`; path.append(title);
+    ribbons.push(path);
+  };
+  for (const l of lOrder) for (const c of cOrder) { const n = LC.get(l + "|" + c); if (n) ribbon(Ln.nodes.get(l), Cn.nodes.get(c), n, toolCol(l), `L:${l} C:${c}`); }
+  for (const c of cOrder) for (const r of rOrder) { const n = CR.get(c + "|" + r); if (n) ribbon(Cn.nodes.get(c), Rn.nodes.get(r), n, COL[c], `C:${c} R:${r}`); }
+  const nodes = [];
+  for (const [k, nd] of Ln.nodes) nodes.push(sv("g", { class: "fl-node", "data-k": "L:" + k }, sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, fill: toolCol(k) }),
+    svText({ x: nd.x - 10, y: nd.y + Math.max(nd.h, 30) / 2 - 1, "text-anchor": "end", class: "fl-lab" }, k), svText({ x: nd.x - 10, y: nd.y + Math.max(nd.h, 30) / 2 + 13, "text-anchor": "end", class: "fl-num" }, fmtNum(nd.n))));
+  for (const [k, nd] of Cn.nodes) {
+    const e = ENTRIES.find((x) => x[0] === k); const cx = nd.x + 5, ly = nd.y - 22;
+    const ticks = []; for (let i = -7; i <= 7; i++) { const a = (i / 7) * 1.05; const r1 = 30, r2 = i % 3 ? 35 : 39;
+      ticks.push(sv("line", { x1: cx + Math.sin(a) * r1, y1: ly + 22 - Math.cos(a) * r1 - 18, x2: cx + Math.sin(a) * r2, y2: ly + 22 - Math.cos(a) * r2 - 18, class: "fl-tick", stroke: COL[k] })); }
+    nodes.push(sv("g", { class: "fl-node fl-hub", "data-k": "C:" + k }, ticks, sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, fill: COL[k] }),
+      svText({ x: cx, y: ly, "text-anchor": "middle", class: "fl-hubt" }, e[1]), svText({ x: cx, y: nd.y - 7, "text-anchor": "middle", class: "fl-num" }, `${fmtNum(nd.n)} · ${nd.n / total < 0.01 ? "<1" : Math.round((nd.n / total) * 100)}%`)));
+  }
+  for (const [k, nd] of Rn.nodes) { const tac = TACTIC(k); const cy = nd.y + Math.max(nd.h, 18) / 2 + 4;
+    nodes.push(sv("g", { class: "fl-node", "data-k": "R:" + k }, sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, class: "fl-bar fl-r" }),
+      svText({ x: nd.x + 18, y: cy, class: "fl-lab" }, KIND[k]), svText({ x: nd.x + 168, y: cy, "text-anchor": "end", class: "fl-num" }, fmtNum(nd.n)),
+      tac ? svText({ x: W - 4, y: cy, "text-anchor": "end", class: "fl-tac" }, tac) : null)); }
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "flowsvg", role: "img", "aria-label": `Attack flow for ${SPAN(days)}: ${lOrder.map((k) => `${k} ${L.get(k)}`).join(", ")}` },
+    svText({ x: 180, y: 50, "text-anchor": "end", class: "fl-col" }, "Who"), svText({ x: 788, y: 50, class: "fl-col" }, "What they went for"), svText({ x: W - 4, y: 50, "text-anchor": "end", class: "fl-col" }, "ATT&CK tactic"),
+    sv("g", {}, ribbons), sv("g", {}, nodes));
+  // Hover or focus a node: light up only its flows.
+  const hl = (key) => { svg.classList.toggle("fl-focus", !!key); ribbons.forEach((r) => r.classList.toggle("on", !!key && r.dataset.k.split(" ").includes(key))); };
+  svg.addEventListener("pointerover", (e) => { const g = e.target.closest(".fl-node"); hl(g ? g.dataset.k : null); });
+  svg.addEventListener("pointerleave", () => hl(null));
+  const legend = h("p.fl-legend.muted.small", ENTRIES.map(([k, l, sub]) => { const s = h("span.fl-key"); s.style.setProperty("--c", COL[k]); return h("span.fl-li", s, h("b", l), " ", sub); }));
+  return h("section.panel.tr-flow", h("div.ph", h("h3", "How attackers move through the trap"), h("span.muted.small", SPAN(days))),
+    h("div.flowwrap", svg), legend,
+    h("p.muted.small", "Width shows the number of hits. Hover a column to follow it. Tools are named by their user agent, which attackers can fake."));
 }
 
 // ---------- MITRE ATT&CK Navigator layer ----------
