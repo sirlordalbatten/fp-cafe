@@ -227,12 +227,12 @@ function flowChart(d) {
   const lOrder = [...new Set(threads.map((x) => x.l))].sort((a, b) => (a === OTHER_T) - (b === OTHER_T) || tot("l", b) - tot("l", a));
   const cOrder = ENTRIES.map((e) => e[0]).filter((c) => threads.some((x) => x.c === c));
   const rOrder = [...new Set(threads.map((x) => x.r))].sort((a, b) => cOrder.indexOf(ENTRY[a] || "site") - cOrder.indexOf(ENTRY[b] || "site") || tot("r", b) - tot("r", a));
-  const W = 1080, top = 104, scale = 300 / total;
+  const W = 1080, top = 96, scale = 220 / total;
   const LX = 170, CX = 500, RX = 770;
   // Each node gets at least a label's height of room, so small ones never overlap; the chart grows to fit.
   const lay = (order, side, x, gap, slot) => { let y = top; const out = new Map();
     for (const k of order) { const n = tot(side, k), hgt = Math.max(3, n * scale); out.set(k, { x, y, h: hgt, n, a: 0, b: 0 }); y += Math.max(hgt, slot) + gap; } return { nodes: out, end: y }; };
-  const Ln = lay(lOrder, "l", LX, 10, 34), Cn = lay(cOrder, "c", CX, 74, 20), Rn = lay(rOrder, "r", RX, 6, 21);
+  const Ln = lay(lOrder, "l", LX, 8, 30), Cn = lay(cOrder, "c", CX, 70, 20), Rn = lay(rOrder, "r", RX, 5, 19);
   const H = Math.max(Ln.end, Cn.end, Rn.end) + 14;
   const COL = { site: "#5CE1C6", decoys: "#F5B841", mail: "#A78BFA" };
   const TOOLC = ["#9CC3FF", "#FF8A8A", "#7FE3B5", "#F2A65A", "#C9B8FF", "#5BC0EB"]; const toolCol = (k) => (k === OTHER_T ? "#7C879F" : TOOLC[lOrder.indexOf(k) % TOOLC.length]);
@@ -250,34 +250,38 @@ function flowChart(d) {
   const grad = (id, from, to) => { if (!defs.querySelector("#" + id)) defs.append(sv("linearGradient", { id, x1: 0, y1: 0, x2: 1, y2: 0 }, sv("stop", { offset: 0, "stop-color": from }), sv("stop", { offset: 1, "stop-color": to }))); return `url(#${id})`; };
   // Light: soft beams of haze that drift left to right through the bands, like light through smoke.
   // Three beams of different widths and speeds, so it never moves as one flat wipe.
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.classList.contains("calm");
+  // The light stops only with the site's own Calm setting (My corner, Settings). If the device asks for less
+  // motion, it still drifts, just more slowly and softly, so it never looks frozen or broken.
+  const calm = document.documentElement.classList.contains("calm");
+  const slow = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1.8 : 1;
   const lighten = (hex, t) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * t).toString(16).padStart(2, "0")).join("");
-  const BEAMS = [[300, 4.6, 0], [460, 6.4, -2.6], [220, 3.6, -1.3]];   // [width, seconds per pass, start offset]
+  const BEAMS = [[320, 4.2, 0], [480, 5.8, -2.9], [240, 3.4, -1.6]];   // [width, seconds per pass, start offset]
   // One glowing haze per colour and beam, so the light takes on the colour of the band it passes through.
   const beam = (col, i) => {
     const id = `flb${i}_${col.slice(1)}`;
     if (!defs.querySelector("#" + id)) {
       const [w, dur, begin] = BEAMS[i]; const glow = lighten(col, 0.55);
-      const g = sv("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: -w, y1: 0, x2: 0, y2: 0 },
-        [[0, 0], [0.22, 0.05], [0.4, 0.28], [0.5, 0.62], [0.6, 0.28], [0.78, 0.05], [1, 0]].map(([o, a]) => sv("stop", { offset: o, "stop-color": glow, "stop-opacity": a })));
-      if (!calm) g.append(sv("animateTransform", { attributeName: "gradientTransform", type: "translate", from: "0 0", to: `${W + w} 0`, dur: `${dur}s`, begin: `${begin}s`, repeatCount: "indefinite" }));
+      const g = sv("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: LX + 10 - w * 0.7, y1: 0, x2: LX + 10 + w * 0.3, y2: 0 },
+        [[0, 0], [0.2, 0.04], [0.38, 0.2], [0.5, 0.48], [0.62, 0.2], [0.8, 0.04], [1, 0]].map(([o, a]) => sv("stop", { offset: o, "stop-color": glow, "stop-opacity": a })));
+      if (!calm) g.append(sv("animateTransform", { attributeName: "gradientTransform", type: "translate", from: "0 0", to: `${RX - LX + w * 0.4} 0`, dur: `${(dur * slow).toFixed(1)}s`, begin: `${(begin * slow).toFixed(1)}s`, repeatCount: "indefinite" }));
       defs.append(g);
     }
     return `url(#${id})`;
   };
-  threads.forEach((x, i) => {
+  threads.forEach((x) => {
     const w = Math.max(0.8, x.n * scale), tip = `${x.l} → ${cName(x.c)} → ${KIND[x.r]}: ${fmtNum(x.n)} hits`;
     const tk = lOrder.indexOf(x.l), ck = cOrder.indexOf(x.c);
     for (const [dpath, fill, glow] of [[band(LX + 10, x.y0, CX, x.y1, w), grad(`flg${tk}_${ck}`, toolCol(x.l), COL[x.c]), toolCol(x.l)], [band(CX + 10, x.y2, RX, x.y3, w), grad(`flh${ck}`, COL[x.c], lighten(COL[x.c], 0.25)), COL[x.c]]]) {
       const p = sv("path", { d: dpath, fill, class: "fl-rib" }); Object.assign(p.dataset, { l: x.l, c: x.c, r: x.r });
       const t = sv("title"); t.textContent = tip; p.append(t); paths.push(p);
-      const bm = sv("path", { d: dpath, fill: beam(glow, i % BEAMS.length), class: "fl-beam" }); Object.assign(bm.dataset, { l: x.l, c: x.c, r: x.r }); beams.push(bm);
+      // Every band carries all three beams, so light is always moving somewhere along it.
+      BEAMS.forEach((_, bi) => { const bm = sv("path", { d: dpath, fill: beam(glow, bi), class: "fl-beam" }); Object.assign(bm.dataset, { l: x.l, c: x.c, r: x.r }); beams.push(bm); });
     }
   });
   const pct = (n) => (n / total < 0.01 ? "<1" : Math.round((n / total) * 100));
   const nodes = [];
-  for (const [k, nd] of Ln.nodes) { const mid = nd.y + Math.max(nd.h, 34) / 2;
-    nodes.push(sv("g", { class: "fl-node", "data-side": "l", "data-key": k }, sv("rect", { x: 0, y: nd.y - 4, width: LX + 10, height: Math.max(nd.h, 34) + 8, class: "fl-hit" }),
+  for (const [k, nd] of Ln.nodes) { const mid = nd.y + Math.max(nd.h, 30) / 2;
+    nodes.push(sv("g", { class: "fl-node", "data-side": "l", "data-key": k }, sv("rect", { x: 0, y: nd.y - 4, width: LX + 10, height: Math.max(nd.h, 30) + 8, class: "fl-hit" }),
       sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, fill: toolCol(k) }),
       svText({ x: nd.x - 12, y: mid - 2, "text-anchor": "end", class: "fl-lab" }, k), svText({ x: nd.x - 12, y: mid + 15, "text-anchor": "end", class: "fl-num" }, `${fmtNum(nd.n)} hits`))); }
   for (const [k, nd] of Cn.nodes) {
@@ -287,8 +291,8 @@ function flowChart(d) {
     nodes.push(sv("g", { class: "fl-node fl-hub", "data-side": "c", "data-key": k }, ticks, sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, fill: COL[k] }),
       svText({ x: cx, y: ly, "text-anchor": "middle", class: "fl-hubt" }, cName(k)), svText({ x: cx, y: nd.y - 8, "text-anchor": "middle", class: "fl-num" }, `${fmtNum(nd.n)} · ${pct(nd.n)}%`)));
   }
-  for (const [k, nd] of Rn.nodes) { const tac = TACTIC(k); const cy = nd.y + Math.max(nd.h, 21) / 2 + 5;
-    nodes.push(sv("g", { class: "fl-node", "data-side": "r", "data-key": k }, sv("rect", { x: RX, y: nd.y - 2, width: W - RX, height: Math.max(nd.h, 21) + 4, class: "fl-hit" }),
+  for (const [k, nd] of Rn.nodes) { const tac = TACTIC(k); const cy = nd.y + Math.max(nd.h, 19) / 2 + 5;
+    nodes.push(sv("g", { class: "fl-node", "data-side": "r", "data-key": k }, sv("rect", { x: RX, y: nd.y - 2, width: W - RX, height: Math.max(nd.h, 19) + 4, class: "fl-hit" }),
       sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, class: "fl-bar fl-r" }),
       svText({ x: nd.x + 20, y: cy, class: "fl-lab" }, KIND[k]), svText({ x: nd.x + 196, y: cy, "text-anchor": "end", class: "fl-num" }, fmtNum(nd.n)),
       tac ? svText({ x: W - 4, y: cy, "text-anchor": "end", class: "fl-tac" }, tac) : null)); }

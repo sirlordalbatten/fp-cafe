@@ -1183,7 +1183,7 @@ code.rec{font-size:12.5px;background:rgba(255,255,255,.05);padding:2px 6px;borde
 /* v6.17.2: honeypot attack flow (v6.16 layout, natural type, colour-blended bands with drifting light) */
 .tr-flow{background:radial-gradient(90% 120% at 50% 0%,#12324A 0%,#0E1A33 55%,#0B1226 100%);border-color:#1E3A55}
 .flowwrap{overflow-x:auto}
-.flowsvg{width:100%;min-width:760px;height:auto;display:block}
+.flowsvg{width:100%;max-width:1080px;min-width:760px;height:auto;display:block;margin:0 auto}
 .fl-rib{opacity:.5;transition:opacity .2s;mix-blend-mode:screen}
 .fl-beam{mix-blend-mode:screen;pointer-events:none;transition:opacity .2s}
 .flowsvg.fl-focus .fl-rib{opacity:.06}
@@ -1207,7 +1207,7 @@ code.rec{font-size:12.5px;background:rgba(255,255,255,.05);padding:2px 6px;borde
 .fl-li{display:inline-flex;align-items:center;gap:6px}
 .fl-key{width:12px;height:12px;border-radius:3px;background:var(--c)}
 html.calm .fl-beams{display:none}
-@media (prefers-reduced-motion:reduce){.fl-rib,.fl-node,.fl-beam{transition:none}.fl-beams{display:none}}
+@media (prefers-reduced-motion:reduce){.fl-rib,.fl-node,.fl-beam{transition:none}}
 /* v6.16: signature colours for the main destinations, like Under attack's red */
 #nav a[data-v="lounge"] .ic{color:#5CE1C6}
 #nav a[data-v="trap"] .ic{color:#F5B841}
