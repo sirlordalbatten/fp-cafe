@@ -57,3 +57,14 @@ test("an IP lookup gives the network, owner and abuse contact", () => {
     entities: [{ roles: ["registrant"], vcardArray: ["vcard", [["fn", {}, "text", "Google LLC"], ["kind", {}, "text", "org"]]], entities: [{ roles: ["abuse"], vcardArray: ["vcard", [["fn", {}, "text", "Abuse"], ["email", {}, "text", "network-abuse@google.com"]]] }] }] }, "https://rdap.arin.net/registry/ip/8.8.8.8");
   assert.equal(s.org, "Google LLC"); assert.deepEqual(s.cidrs, ["8.8.8.0/24"]); assert.equal(s.abuse.email, "network-abuse@google.com");
 });
+
+test("a registrar link to an IP address or a port is never followed", async () => {
+  for (const href of ["https://10.0.0.1/domain/x.com", "https://rdap.registrar.example:8443/domain/x.com", "https://user:pw@rdap.registrar.example/domain/x.com", "http://rdap.registrar.example/domain/x.com"]) {
+    const asked = [];
+    const fx = async (url) => { asked.push(url); const name = url.split("/").pop(); if (BOOT[name]) return new Response(JSON.stringify(BOOT[name]));
+      if (url.includes("verisign")) return new Response(JSON.stringify({ ldhName: "X.COM", links: [{ rel: "related", type: "application/rdap+json", href }] }));
+      return new Response("{}", { status: 404 }); };
+    await rdapLookup("x.com", fx);
+    assert.ok(!asked.includes(href), href);
+  }
+});

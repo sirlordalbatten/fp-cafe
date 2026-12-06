@@ -5,6 +5,7 @@ import { unwrap, extract, classify, pivots, TYPE_NAME, defang, refang, homograph
 import { load, cveList } from "../data.js";
 import { detail, status, productName } from "../cvecard.js";
 import { bump } from "../state.js";
+import { sandboxTool } from "../sandboxui.js";
 import { hashes, fileType, entropy, strings, MARKERS, RISKY_EXT } from "../filetriage.js";
 import { EVENT_IDS, PORT_INFO } from "../content/reference.js";
 import { parseLogs, findings, topValues, toCsv, huntQueries, COLS } from "../logparse.js";
@@ -18,6 +19,7 @@ const TOOLS = [
   ["qr", "QR code reader", "eye", "#FF8A8A", "Read a QR code from a screenshot, safely, and check the link.", "Investigate"],
   ["logs", "Log parser", "table", "#FFB547", "Paste raw logs. Get the useful fields, a summary and what stands out.", "Investigate"],
   ["hunt", "Hunt query builder", "code", "#5CE1C6", "Turn indicators into ready-to-run KQL, SPL, Elastic and SecOps searches.", "Investigate"],
+  ["sandbox", "Static sandbox", "bug", "#FF8A8A", "Take a suspicious file apart without running it: PDF scripts, macros, shortcuts, programs.", "Investigate"],
   ["file", "File and hash check", "file", "#FFB547", "Hash a file, verify a download, and see what it really is.", "Investigate"],
   ["ioc", "IOC extractor", "list", "#5CE1C6", "Pull indicators out of messy text, defanged and ready for a ticket.", "Investigate"],
   ["headers", "Email headers", "mail", "#7FB2FF", "SPF, DKIM, DMARC and the classic sender tricks.", "Investigate"],
@@ -136,6 +138,8 @@ function tool(t, preset = "") {
     timelineTool(box);
   } else if (t === "qr") {
     qrTool(box);
+  } else if (t === "sandbox") {
+    sandboxTool(box);
   } else if (t === "file") {
     fileTool(box);
   } else if (t === "logs") {

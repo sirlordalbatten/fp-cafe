@@ -121,12 +121,15 @@ export async function rdapLookup(raw, fx = fetch) {
   const out = { found: true, ...summarise(q, d, url) };
   // For domains, the registrar's own RDAP record usually has the abuse contact the registry leaves out.
   if (q.type === "domain" && !out.abuse) {
-    const rel = (d.links || []).find((l) => l?.rel === "related" && /rdap\+json/.test(l.type || "") && /^https:\/\//.test(l.href || ""));
+    const rel = (d.links || []).find((l) => l?.rel === "related" && /rdap\+json/.test(l.type || "") && SAFE_HOST.test(l.href || ""));
     if (rel) { try { const r2 = await rdapGet(rel.href, fx); if (!r2.notFound) { const ab = abuseOf(entities(r2.entities)); if (ab) out.abuse = ab; } } catch { /* optional */ } }
   }
   return { status: 200, body: out };
 }
 
+// A registrar link must be a plain HTTPS hostname: no IP literals, ports or user:pass@, so a hostile registry
+// record can't point this server at something odd.
+const SAFE_HOST = /^https:\/\/(?=[^/]*[a-z])[a-z0-9-]+(\.[a-z0-9-]+)+\//i;
 // Per server process: a few uncached lookups a minute, so the endpoint can't be used to hammer registries.
 const LIM = { win: -1, n: 0 };
 const allow = (now, max = 20) => { const w = Math.floor(now / 60e3); if (w !== LIM.win) { LIM.win = w; LIM.n = 0; } return ++LIM.n <= max; };

@@ -80,6 +80,8 @@ export function pivots(ind) {
       add("VirusTotal", `https://www.virustotal.com/gui/file/${e(v)}`, "Detections, first seen, behaviour");
       add("MalwareBazaar", `https://bazaar.abuse.ch/browse.php?search=${e((ind.type === "sha256" ? "sha256" : ind.type) + ":" + v)}`, "Sample with family tag, if shared");
       add("Hybrid Analysis", `https://www.hybrid-analysis.com/search?query=${e(v)}`, "Sandbox reports");
+      add("Triage", `https://tria.ge/s?q=${e(v)}`, "Public sandbox runs, if anyone submitted it");
+      add("ANY.RUN", `https://app.any.run/submissions/#filehash:${e(v)}`, "Interactive sandbox runs, if public");
       add("OTX", `https://otx.alienvault.com/indicator/file/${e(v)}`, "Community threat pulses");
       add("ThreatFox", `https://threatfox.abuse.ch/browse.php?search=ioc%3A${e(v)}`, "Linked malware family");
       break;
