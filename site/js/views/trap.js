@@ -209,6 +209,13 @@ const ENTRY = { decoy: "decoys", login: "decoys", email: "mail" };
 const ENTRIES = [["site", "Main site", "fpcafe.albux.dev paths"], ["decoys", "Decoy subdomains", "found via certificate logs"], ["mail", "Email traps", "addresses hidden as bait"]];
 const TACTIC = (kind) => { const t = (ATTACK_IDS[kind] || ""); return /^T1595|^T1596|^T1589/.test(t) ? "Recon" : /^T1552|^T1110/.test(t) ? "Credential access" : /^T1078|^T1190/.test(t) ? "Initial access" : kind === "tripwire" ? "AI agent" : ""; };
 const ATTACK_IDS = { secret: "T1552.001", scan: "T1595.003", vuln: "T1595.002", depth2: "T1595.003", depth3: "T1078", payload: "T1190", canary: "T1078", decoy: "T1596.003", login: "T1110", email: "T1589.002", other: "T1595" };
+// Redraw the flow when the panel width changes a lot (window resized, sidebar opened), so it keeps filling it.
+let flowW = 0, flowT = 0;
+addEventListener("resize", () => { clearTimeout(flowT); flowT = setTimeout(() => {
+  const f = $("#trBody .tr-flow"); if (!f || !data) return;
+  if (Math.abs(($("#trBody").clientWidth - 40) - flowW) < 40) return;
+  const n = flowChart(data); if (n) f.replaceWith(n);
+}, 250); });
 function flowChart(d) {
   const flows = arr(d.flows).filter((f) => Array.isArray(f) && f.length === 3).map(([t, k, n]) => [str(t, 40) || "unknown", str(k, 20), num(n, 0, 0)]).filter((f) => f[2] > 0 && KIND[f[1]]);
   if (flows.length < 2) return null;
@@ -222,90 +229,107 @@ function flowChart(d) {
     const o = T.get(key) || { l, c, r: k, n: 0 }; o.n += n; T.set(key, o);
   }
   const threads = [...T.values()];
-  const tot = (side, k) => threads.reduce((a, x) => a + (x[side] === k ? x.n : 0), 0);
+  const tot = (side, key) => threads.reduce((a, x) => a + (x[side] === key ? x.n : 0), 0);
   const total = threads.reduce((a, x) => a + x.n, 0);
   const lOrder = [...new Set(threads.map((x) => x.l))].sort((a, b) => (a === OTHER_T) - (b === OTHER_T) || tot("l", b) - tot("l", a));
   const cOrder = ENTRIES.map((e) => e[0]).filter((c) => threads.some((x) => x.c === c));
   const rOrder = [...new Set(threads.map((x) => x.r))].sort((a, b) => cOrder.indexOf(ENTRY[a] || "site") - cOrder.indexOf(ENTRY[b] || "site") || tot("r", b) - tot("r", a));
-  const W = 1080, top = 96, scale = 220 / total;
-  const LX = 170, CX = 500, RX = 770;
-  // Each node gets at least a label's height of room, so small ones never overlap; the chart grows to fit.
-  const lay = (order, side, x, gap, slot) => { let y = top; const out = new Map();
-    for (const k of order) { const n = tot(side, k), hgt = Math.max(3, n * scale); out.set(k, { x, y, h: hgt, n, a: 0, b: 0 }); y += Math.max(hgt, slot) + gap; } return { nodes: out, end: y }; };
-  const Ln = lay(lOrder, "l", LX, 8, 30), Cn = lay(cOrder, "c", CX, 70, 20), Rn = lay(rOrder, "r", RX, 5, 19);
-  const H = Math.max(Ln.end, Cn.end, Rn.end) + 14;
-  const COL = { site: "#5CE1C6", decoys: "#F5B841", mail: "#A78BFA" };
-  const TOOLC = ["#9CC3FF", "#FF8A8A", "#7FE3B5", "#F2A65A", "#C9B8FF", "#5BC0EB"]; const toolCol = (k) => (k === OTHER_T ? "#7C879F" : TOOLC[lOrder.indexOf(k) % TOOLC.length]);
+
+  // Drawn to the panel's real width (one unit is one pixel): it stretches across wide screens while the text
+  // stays the same size. Columns sit at the left edge, the middle and the right edge, like a full-width Sankey.
+  const avail = ($("#trBody")?.clientWidth || 1100) - 40;
+  flowW = avail;
+  const W = Math.round(Math.min(1900, Math.max(960, avail)));
+  const H = Math.round(Math.min(640, Math.max(470, W * 0.36)));
+  const BAR = 14, TOP = 34, GAP = 7, SLOT = 24;
+  const X = { l: 0, c: Math.round(W * 0.47), r: W - BAR };
+  // Thickness follows hits on a slightly softened scale, so one huge source can't flatten everything else.
+  const raw = (n) => Math.pow(n, 0.85);
+  const colHeight = (side, order, s) => order.reduce((a, key) => a + Math.max(SLOT, threads.reduce((q, x) => q + (x[side] === key ? raw(x.n) * s : 0), 0)), 0) + GAP * (order.length - 1);
+  let lo = 0, hi = 10;
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (Math.max(colHeight("l", lOrder, m), colHeight("c", cOrder, m), colHeight("r", rOrder, m)) > H - TOP - 6) hi = m; else lo = m; }
+  threads.forEach((x) => { x.w = Math.max(0.6, raw(x.n) * lo); });
+  // Every column fills the full height: whatever room is left over is shared out as space between its nodes.
+  const lay = (side, order) => { const out = new Map();
+    const hs = order.map((key) => threads.reduce((a, x) => a + (x[side] === key ? x.w : 0), 0)), slots = hs.map((h) => Math.max(SLOT, h));
+    const free = H - TOP - 6 - slots.reduce((a, b) => a + b, 0), gap = order.length > 1 ? Math.min(90, free / (order.length - 1)) : 0;
+    let y = TOP + (order.length > 1 ? Math.max(0, (free - gap * (order.length - 1)) / 2) : free / 2);
+    order.forEach((key, i) => { const h = hs[i], slot = slots[i];
+      out.set(key, { x: X[side], y: y + (slot - h) / 2, h, slot, top: y, n: tot(side, key), a: 0, b: 0 }); y += slot + gap; });
+    return out; };
+  const Ln = lay("l", lOrder), Cn = lay("c", cOrder), Rn = lay("r", rOrder);
   // Stack threads at each node in an order that keeps crossings low.
   const by = (...keys) => (a, b) => { for (const [o, f] of keys) { const dd = o.indexOf(a[f]) - o.indexOf(b[f]); if (dd) return dd; } return 0; };
-  threads.sort(by([cOrder, "c"], [rOrder, "r"])).forEach((x) => { const nd = Ln.nodes.get(x.l); x.y0 = nd.y + nd.a; nd.a += x.n * scale; });
-  threads.sort(by([lOrder, "l"], [rOrder, "r"])).forEach((x) => { const nd = Cn.nodes.get(x.c); x.y1 = nd.y + nd.a; nd.a += x.n * scale; });
-  threads.sort(by([rOrder, "r"], [lOrder, "l"])).forEach((x) => { const nd = Cn.nodes.get(x.c); x.y2 = nd.y + nd.b; nd.b += x.n * scale; });
-  threads.sort(by([cOrder, "c"], [lOrder, "l"])).forEach((x) => { const nd = Rn.nodes.get(x.r); x.y3 = nd.y + nd.a; nd.a += x.n * scale; });
-  const band = (x0, ya, x1, yb, w) => { const m = (x0 + x1) / 2; return `M${x0},${ya} C${m},${ya} ${m},${yb} ${x1},${yb} L${x1},${yb + w} C${m},${yb + w} ${m},${ya + w} ${x0},${ya + w} Z`; };
-  const line = (x0, ya, x1, yb) => { const m = (x0 + x1) / 2; return `C${m},${ya} ${m},${yb} ${x1},${yb}`; };
+  threads.sort(by([cOrder, "c"], [rOrder, "r"])).forEach((x) => { const nd = Ln.get(x.l); x.y0 = nd.y + nd.a; nd.a += x.w; });
+  threads.sort(by([lOrder, "l"], [rOrder, "r"])).forEach((x) => { const nd = Cn.get(x.c); x.y1 = nd.y + nd.a; nd.a += x.w; });
+  threads.sort(by([rOrder, "r"], [lOrder, "l"])).forEach((x) => { const nd = Cn.get(x.c); x.y2 = nd.y + nd.b; nd.b += x.w; });
+  threads.sort(by([cOrder, "c"], [lOrder, "l"])).forEach((x) => { const nd = Rn.get(x.r); x.y3 = nd.y + nd.a; nd.a += x.w; });
+
+  // Soft pastel colours. Bands blend from the colour they leave to the colour they arrive at.
+  const TOOLC = ["#8CC4FA", "#F7A08C", "#7EE0BD", "#F8C886", "#CDB4F2", "#86D8E0"];
+  const toolCol = (key) => (key === OTHER_T ? "#A7AFC2" : TOOLC[lOrder.indexOf(key) % TOOLC.length]);
+  const COL = { site: "#78DEC8", decoys: "#F7CB72", mail: "#B9A2F5" };
+  const TAC_COL = { Recon: "#EBD9A6", "Credential access": "#F4998B", "Initial access": "#F7B27A", "AI agent": "#C6ABF5" };
+  const kindCol = (key) => TAC_COL[TACTIC(key)] || "#B8C0D0";
   const cName = (c) => ENTRIES.find((e) => e[0] === c)[1];
-  const paths = [], beams = [], defs = sv("defs");
-  // Depth: each band fades from the tool's colour into the colour of the way in, then on to the trap.
-  const grad = (id, from, to) => { if (!defs.querySelector("#" + id)) defs.append(sv("linearGradient", { id, x1: 0, y1: 0, x2: 1, y2: 0 }, sv("stop", { offset: 0, "stop-color": from }), sv("stop", { offset: 1, "stop-color": to }))); return `url(#${id})`; };
-  // Light: soft beams of haze that drift left to right through the bands, like light through smoke.
-  // Three beams of different widths and speeds, so it never moves as one flat wipe.
-  // The light stops only with the site's own Calm setting (My corner, Settings). If the device asks for less
-  // motion, it still drifts, just more slowly and softly, so it never looks frozen or broken.
+  const defs = sv("defs"), paths = [];
+  const lighten = (hex, t) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * t).toString(16).padStart(2, "0")).join("");
+  const grad = (from, to, xa, xb) => { const id = `flg_${from.slice(1)}_${to.slice(1)}_${xa}`;
+    if (!defs.querySelector("#" + id)) defs.append(sv("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: xa, y1: 0, x2: xb, y2: 0 }, sv("stop", { offset: 0, "stop-color": from }), sv("stop", { offset: 1, "stop-color": to })));
+    return `url(#${id})`; };
+  // Classic Sankey ribbons: each leaves and arrives level, and sweeps between in one long, smooth curve.
+  const band = (x0, ya, x1, yb, w) => { const m = (x0 + x1) / 2, c = (n) => n.toFixed(1);
+    return `M${x0},${c(ya)} C${c(m)},${c(ya)} ${c(m)},${c(yb)} ${x1},${c(yb)} L${x1},${c(yb + w)} C${c(m)},${c(yb + w)} ${c(m)},${c(ya + w)} ${x0},${c(ya + w)} Z`; };
+  // A faint, pale shimmer drifts left to right through the ribbons. It stops only with the site's Calm setting;
+  // if the device asks for less motion it drifts more slowly.
   const calm = document.documentElement.classList.contains("calm");
   const slow = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1.8 : 1;
-  const lighten = (hex, t) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * t).toString(16).padStart(2, "0")).join("");
-  const BEAMS = [[320, 4.2, 0], [480, 5.8, -2.9], [240, 3.4, -1.6]];   // [width, seconds per pass, start offset]
-  // One glowing haze per colour and beam, so the light takes on the colour of the band it passes through.
-  const beam = (col, i) => {
-    const id = `flb${i}_${col.slice(1)}`;
-    if (!defs.querySelector("#" + id)) {
-      const [w, dur, begin] = BEAMS[i]; const glow = lighten(col, 0.55);
-      const g = sv("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: LX + 10 - w * 0.7, y1: 0, x2: LX + 10 + w * 0.3, y2: 0 },
-        [[0, 0], [0.2, 0.04], [0.38, 0.2], [0.5, 0.48], [0.62, 0.2], [0.8, 0.04], [1, 0]].map(([o, a]) => sv("stop", { offset: o, "stop-color": glow, "stop-opacity": a })));
-      if (!calm) g.append(sv("animateTransform", { attributeName: "gradientTransform", type: "translate", from: "0 0", to: `${RX - LX + w * 0.4} 0`, dur: `${(dur * slow).toFixed(1)}s`, begin: `${(begin * slow).toFixed(1)}s`, repeatCount: "indefinite" }));
-      defs.append(g);
-    }
-    return `url(#${id})`;
-  };
-  threads.forEach((x) => {
-    const w = Math.max(0.8, x.n * scale), tip = `${x.l} → ${cName(x.c)} → ${KIND[x.r]}: ${fmtNum(x.n)} hits`;
-    const tk = lOrder.indexOf(x.l), ck = cOrder.indexOf(x.c);
-    for (const [dpath, fill, glow] of [[band(LX + 10, x.y0, CX, x.y1, w), grad(`flg${tk}_${ck}`, toolCol(x.l), COL[x.c]), toolCol(x.l)], [band(CX + 10, x.y2, RX, x.y3, w), grad(`flh${ck}`, COL[x.c], lighten(COL[x.c], 0.25)), COL[x.c]]]) {
-      const p = sv("path", { d: dpath, fill, class: "fl-rib" }); Object.assign(p.dataset, { l: x.l, c: x.c, r: x.r });
-      const t = sv("title"); t.textContent = tip; p.append(t); paths.push(p);
-      // Every band carries all three beams, so light is always moving somewhere along it.
-      BEAMS.forEach((_, bi) => { const bm = sv("path", { d: dpath, fill: beam(glow, bi), class: "fl-beam" }); Object.assign(bm.dataset, { l: x.l, c: x.c, r: x.r }); beams.push(bm); });
-    }
+  const BEAMS = [[Math.round(W * 0.4), 9, 0], [Math.round(W * 0.55), 13, -6.5]];
+  const beamId = (i) => `flbeam${i}`;
+  BEAMS.forEach(([bw, dur, begin], i) => {
+    const g = sv("linearGradient", { id: beamId(i), gradientUnits: "userSpaceOnUse", x1: BAR - bw * 0.7, y1: 0, x2: BAR + bw * 0.3, y2: 0 },
+      [[0, 0], [0.25, 0.015], [0.42, 0.05], [0.5, 0.09], [0.58, 0.05], [0.75, 0.015], [1, 0]].map(([o, a]) => sv("stop", { offset: o, "stop-color": "#F4F7FF", "stop-opacity": a })));
+    if (!calm) g.append(sv("animateTransform", { attributeName: "gradientTransform", type: "translate", from: "0 0", to: `${W - 2 * BAR + bw * 0.4} 0`, dur: `${(dur * slow).toFixed(1)}s`, begin: `${(begin * slow).toFixed(1)}s`, repeatCount: "indefinite" }));
+    defs.append(g);
   });
+  for (const x of threads) {
+    const tip = `${x.l} → ${cName(x.c)} → ${KIND[x.r]}: ${fmtNum(x.n)} hits`;
+    for (const [dpath, fill] of [[band(X.l + BAR, x.y0, X.c, x.y1, x.w), grad(toolCol(x.l), COL[x.c], X.l + BAR, X.c)], [band(X.c + BAR, x.y2, X.r, x.y3, x.w), grad(COL[x.c], kindCol(x.r), X.c + BAR, X.r)]]) {
+      const g = sv("g", { class: "fl-th" }); Object.assign(g.dataset, { l: x.l, c: x.c, r: x.r });
+      const t = sv("title"); t.textContent = tip;
+      g.append(t, sv("path", { d: dpath, fill, class: "fl-rib" }), ...BEAMS.map((_, i) => sv("path", { d: dpath, fill: `url(#${beamId(i)})`, class: "fl-beam" })));
+      paths.push(g);
+    }
+  }
+  // Nodes: solid bars with their labels beside them (inside the chart, as on SOC dashboards).
   const pct = (n) => (n / total < 0.01 ? "<1" : Math.round((n / total) * 100));
   const nodes = [];
-  for (const [k, nd] of Ln.nodes) { const mid = nd.y + Math.max(nd.h, 30) / 2;
-    nodes.push(sv("g", { class: "fl-node", "data-side": "l", "data-key": k }, sv("rect", { x: 0, y: nd.y - 4, width: LX + 10, height: Math.max(nd.h, 30) + 8, class: "fl-hit" }),
-      sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, fill: toolCol(k) }),
-      svText({ x: nd.x - 12, y: mid - 2, "text-anchor": "end", class: "fl-lab" }, k), svText({ x: nd.x - 12, y: mid + 15, "text-anchor": "end", class: "fl-num" }, `${fmtNum(nd.n)} hits`))); }
-  for (const [k, nd] of Cn.nodes) {
-    const cx = nd.x + 5, ly = nd.y - 24;
-    const ticks = []; for (let i = -7; i <= 7; i++) { const a = (i / 7) * 1.05; const r1 = 30, r2 = i % 3 ? 35 : 39;
-      ticks.push(sv("line", { x1: cx + Math.sin(a) * r1, y1: ly + 22 - Math.cos(a) * r1 - 18, x2: cx + Math.sin(a) * r2, y2: ly + 22 - Math.cos(a) * r2 - 18, class: "fl-tick", stroke: COL[k] })); }
-    nodes.push(sv("g", { class: "fl-node fl-hub", "data-side": "c", "data-key": k }, ticks, sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, fill: COL[k] }),
-      svText({ x: cx, y: ly, "text-anchor": "middle", class: "fl-hubt" }, cName(k)), svText({ x: cx, y: nd.y - 8, "text-anchor": "middle", class: "fl-num" }, `${fmtNum(nd.n)} · ${pct(nd.n)}%`)));
-  }
-  for (const [k, nd] of Rn.nodes) { const tac = TACTIC(k); const cy = nd.y + Math.max(nd.h, 19) / 2 + 5;
-    nodes.push(sv("g", { class: "fl-node", "data-side": "r", "data-key": k }, sv("rect", { x: RX, y: nd.y - 2, width: W - RX, height: Math.max(nd.h, 19) + 4, class: "fl-hit" }),
-      sv("rect", { x: nd.x, y: nd.y, width: 10, height: nd.h, rx: 3, class: "fl-bar fl-r" }),
-      svText({ x: nd.x + 20, y: cy, class: "fl-lab" }, KIND[k]), svText({ x: nd.x + 196, y: cy, "text-anchor": "end", class: "fl-num" }, fmtNum(nd.n)),
-      tac ? svText({ x: W - 4, y: cy, "text-anchor": "end", class: "fl-tac" }, tac) : null)); }
+  const label = (x, y, anchor, name, extra) => { const t = svText({ x, y, "text-anchor": anchor, class: "fl-lab" }, name);
+    if (extra) { const sp = sv("tspan", { class: "fl-num", dx: 8 }); sp.textContent = extra; t.append(sp); } return t; };
+  for (const [key, nd] of Ln) nodes.push(sv("g", { class: "fl-node", "data-side": "l", "data-key": key },
+    sv("rect", { x: 0, y: nd.top, width: 230, height: nd.slot, class: "fl-hit" }),
+    sv("rect", { x: nd.x, y: nd.y, width: BAR, height: Math.max(nd.h, 2), rx: 2, fill: toolCol(key) }),
+    label(BAR + 10, nd.top + nd.slot / 2 + 5, "start", key, `${fmtNum(nd.n)}`)));
+  for (const [key, nd] of Cn) nodes.push(sv("g", { class: "fl-node", "data-side": "c", "data-key": key },
+    sv("rect", { x: nd.x, y: nd.top, width: 240, height: nd.slot, class: "fl-hit" }),
+    sv("rect", { x: nd.x, y: nd.y, width: BAR, height: Math.max(nd.h, 2), rx: 2, fill: COL[key] }),
+    label(nd.x + BAR + 10, nd.top + nd.slot / 2 + 5, "start", cName(key), `${fmtNum(nd.n)} · ${pct(nd.n)}%`)));
+  for (const [key, nd] of Rn) { const tac = TACTIC(key);
+    const t = label(nd.x - 10, nd.top + nd.slot / 2 + 5, "end", KIND[key], `${fmtNum(nd.n)}`);
+    if (tac) { const sp = sv("tspan", { class: "fl-tac", dx: 8 }); sp.textContent = tac; t.append(sp); }
+    nodes.push(sv("g", { class: "fl-node", "data-side": "r", "data-key": key },
+      sv("rect", { x: nd.x - 330, y: nd.top, width: 330 + BAR, height: nd.slot, class: "fl-hit" }),
+      sv("rect", { x: nd.x, y: nd.y, width: BAR, height: Math.max(nd.h, 2), rx: 2, fill: kindCol(key) }), t)); }
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "flowsvg", role: "img", "aria-label": `Attack flow for ${SPAN(days)}: ${lOrder.map((k) => `${k} ${fmtNum(tot("l", k))}`).join(", ")}` },
-    svText({ x: LX - 12, y: 22, "text-anchor": "end", class: "fl-col" }, "Who knocked"), svText({ x: CX + 5, y: 22, "text-anchor": "middle", class: "fl-col" }, "Way in"),
-    svText({ x: RX, y: 22, class: "fl-col" }, "What they went for"), svText({ x: W - 4, y: 22, "text-anchor": "end", class: "fl-col" }, "ATT&CK tactic"),
-    defs, sv("g", {}, paths), sv("g", { class: "fl-beams" }, beams), sv("g", {}, nodes));
+    svText({ x: 0, y: 16, class: "fl-col" }, "Who knocked"), svText({ x: X.c, y: 16, class: "fl-col" }, "Way in"),
+    svText({ x: W - 4, y: 16, "text-anchor": "end", class: "fl-col" }, "What they went for  ·  ATT&CK tactic"),
+    defs, sv("g", {}, paths), sv("g", {}, nodes));
   const cap = h("p.fl-cap", "Point at any tool, way in or trap to follow its threads end to end.");
   const idle = cap.textContent;
   // Hover a node: light every thread that passes through it, and the nodes those threads touch.
   const hl = (side, key) => {
     svg.classList.toggle("fl-focus", !!key); const touch = { l: new Set(), c: new Set(), r: new Set() };
-    for (const p of [...paths, ...beams]) { const on = !!key && p.dataset[side] === key; p.classList.toggle("on", on); if (on) ["l", "c", "r"].forEach((s) => touch[s].add(p.dataset[s])); }
+    for (const p of paths) { const on = !!key && p.dataset[side] === key; p.classList.toggle("on", on); if (on) ["l", "c", "r"].forEach((s) => touch[s].add(p.dataset[s])); }
     nodes.forEach((g) => g.classList.toggle("on", !!key && touch[g.dataset.side].has(g.dataset.key)));
     if (!key) { cap.textContent = idle; return; }
     let n = 0; const dest = new Map();
@@ -314,12 +338,12 @@ function flowChart(d) {
     const list = [...dest].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${side === "r" ? k : KIND[k]} ${fmtNum(v)}`).join(", ");
     put(cap, h("b", name), ` · ${fmtNum(n)} hits · ${side === "r" ? "sent by" : "went for"} ${list}`);
   };
-  svg.addEventListener("pointerover", (e) => { const g = e.target.closest(".fl-node"); if (g) hl(g.dataset.side, g.dataset.key); else if (!e.target.closest(".fl-rib")) hl(); });
+  svg.addEventListener("pointerover", (e) => { const g = e.target.closest(".fl-node"); if (g) hl(g.dataset.side, g.dataset.key); else if (!e.target.closest(".fl-th")) hl(); });
   svg.addEventListener("pointerleave", () => hl());
-  const legend = h("p.fl-legend.muted.small", ENTRIES.filter(([k]) => cOrder.includes(k)).map(([k, l, sub]) => { const s = h("span.fl-key"); s.style.setProperty("--c", COL[k]); return h("span.fl-li", s, h("b", l), " ", sub); }));
+  const legend = h("p.fl-legend.muted.small", ENTRIES.filter(([k]) => cOrder.includes(k)).map(([k, l, sub]) => { const sp = h("span.fl-key"); sp.style.setProperty("--c", COL[k]); return h("span.fl-li", sp, h("b", l), " ", sub); }));
   return h("section.panel.tr-flow", h("div.ph", h("h3", "How attackers move through the trap"), h("span.muted.small", SPAN(days))),
     h("div.flowwrap", svg), cap, legend,
-    h("p.muted.small", "Width shows the number of hits. Each band starts in the colour of the tool that sent it and blends into the way it came in. Tools are named by their user agent, which attackers can fake."));
+    h("p.muted.small", `${fmtNum(total)} hits in the visible flow. Thicker ribbons carry more hits. Each ribbon blends from the colour it leaves to the colour it arrives at. Tools are named by their user agent, which attackers can fake.`));
 }
 
 // ---------- MITRE ATT&CK Navigator layer ----------

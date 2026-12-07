@@ -1180,34 +1180,31 @@ code.rec{font-size:12.5px;background:rgba(255,255,255,.05);padding:2px 6px;borde
 .stack-n{margin:6px 0 0}
 /* the map sits in the middle of whatever height the side columns need, so no dead band under it */
 @media (min-width:1241px){.map-body{align-items:stretch}.map-wrap{display:flex;flex-direction:column;justify-content:center}}
-/* v6.17.2: honeypot attack flow (v6.16 layout, natural type, colour-blended bands with drifting light) */
-.tr-flow{background:radial-gradient(90% 120% at 50% 0%,#12324A 0%,#0E1A33 55%,#0B1226 100%);border-color:#1E3A55}
-.flowwrap{overflow-x:auto}
-.flowsvg{width:100%;max-width:1080px;min-width:760px;height:auto;display:block;margin:0 auto}
-.fl-rib{opacity:.5;transition:opacity .2s;mix-blend-mode:screen}
-.fl-beam{mix-blend-mode:screen;pointer-events:none;transition:opacity .2s}
-.flowsvg.fl-focus .fl-rib{opacity:.06}
-.flowsvg.fl-focus .fl-rib.on{opacity:.8}
-.flowsvg.fl-focus .fl-beam{opacity:0}
-.flowsvg.fl-focus .fl-beam.on{opacity:1}
-.fl-node{cursor:pointer;transition:opacity .2s}
-.flowsvg.fl-focus .fl-node{opacity:.4}
+/* v6.17.5: honeypot attack flow: full-width Sankey, pastel see-through ribbons, faint drifting shimmer */
+.tr-flow{background:#0E1424;border-color:#1F2940}
+.flowwrap{overflow-x:auto;margin-top:6px}
+.flowsvg{width:100%;min-width:960px;height:auto;display:block}
+.fl-th{transition:opacity .25s}
+.fl-rib{opacity:.58;mix-blend-mode:screen}
+.fl-beam{pointer-events:none;mix-blend-mode:screen}
+.flowsvg.fl-focus .fl-th{opacity:.12}
+.flowsvg.fl-focus .fl-th.on{opacity:1}
+.flowsvg.fl-focus .fl-th.on .fl-rib{opacity:.8}
+.fl-node{cursor:pointer;transition:opacity .25s}
+.flowsvg.fl-focus .fl-node{opacity:.35}
 .flowsvg.fl-focus .fl-node.on{opacity:1}
 .fl-hit{fill:transparent}
-.fl-bar.fl-r{fill:#E8E4D8}
-.fl-lab{fill:#ECE9E0;font:500 15px var(--body)}
-.fl-num{fill:#9AA8C2;font:400 13px var(--body)}
-.fl-hubt{fill:#fff;font:600 16px var(--body)}
-.fl-tick{stroke-width:2;opacity:.75}
-.fl-tac{fill:#9AA8C2;font:500 13px var(--body)}
+.fl-lab{fill:#F4F6FA;font:600 14px var(--body);paint-order:stroke;stroke:#0B1020;stroke-width:3px;stroke-opacity:.55;stroke-linejoin:round}
+.fl-num{fill:#B5C0D4;font-weight:400;font-size:13px}
+.fl-tac{fill:#93A1B8;font-weight:400;font-size:12px}
 .fl-col{fill:#9AA8C2;font:600 13px var(--body)}
 .fl-cap{margin:8px 0 0;color:#C7CFDD;min-height:1.4em;font-size:14px}
 .fl-cap b{color:#fff}
 .fl-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 0}
 .fl-li{display:inline-flex;align-items:center;gap:6px}
 .fl-key{width:12px;height:12px;border-radius:3px;background:var(--c)}
-html.calm .fl-beams{display:none}
-@media (prefers-reduced-motion:reduce){.fl-rib,.fl-node,.fl-beam{transition:none}}
+html.calm .fl-beam{display:none}
+@media (prefers-reduced-motion:reduce){.fl-th,.fl-node{transition:none}}
 /* v6.16: signature colours for the main destinations, like Under attack's red */
 #nav a[data-v="lounge"] .ic{color:#5CE1C6}
 #nav a[data-v="trap"] .ic{color:#F5B841}
